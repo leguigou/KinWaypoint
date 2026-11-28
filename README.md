@@ -25,37 +25,64 @@ Un serveur **Traccar** collecte, stocke et déclenche les alertes.
 ## Fonctionnalités
 
 ### Carte et suivi
+- **Tracés** : bouton en haut de la carte pour afficher ou masquer le tracé
+  du jour (rempli de couleur quand il est affiché) ; choix mémorisé.
+- **Vue satellite** : bouton plan / satellite en haut à droite de la carte,
+  photos aériennes de l'IGN (gratuites, France entière, mention « © IGN »),
+  noms de rues gardés par-dessus ; le choix est mémorisé.
 - Carte familiale (MapLibre + OpenStreetMap, sans clé d'API) : avatar photo ou
   initiale de chacun, mise à jour **en direct** (WebSocket, actualisation
   périodique en secours).
-- Fiches glissantes par personne :
-  - lieu actuel et durée (« 🏠 Maison · 2 h 26 ») ;
-  - batterie et état de charge ;
-  - sonnerie (silencieux / vibreur) ;
-  - **Wi-Fi** : coupé, activé sans connexion, ou connecté avec le nom du réseau
-    (ex. « Wi-Fi · Maison-5G ») ;
-  - distance ;
-  - heure d'arrivée estimée vers un lieu.
+- Fiches glissantes par personne, **toutes de la même hauteur** et rangées de
+  la même façon : état (« ● En ligne · il y a 3 min »), une ligne « où » (lieu
+  et durée, trajet vers un lieu avec heure d'arrivée, ou déplacement), quatre
+  chiffres (batterie, précision, à pied, en voiture), bouton
+  Itinéraire. Seul le **tracé de la personne affichée** est dessiné : il change
+  quand on fait glisser les fiches.
 - **Ancienneté et précision** de chaque position en couleur (vert / orange /
   rouge) et cercle de précision sur la carte.
 - Pastilles sur l'avatar : 🚗 / 🚶 avec la vitesse, 🔇 silencieux, 🪫 batterie
   faible, SOS ; un **écusson** en haut à droite distingue les comptes parents
   (liste des membres, fiches et marqueurs de la carte, côté parent comme enfant).
 - Distance du jour **à pied** et **en voiture**, podomètre et objectif de pas.
-- Fréquence adaptative pour préserver la batterie :
-  - une position toutes les **5 min** en temps normal ;
-  - toutes les **15 s** dès qu'un déplacement est détecté (pas, vitesse) ;
+- Fréquence adaptative selon la situation (réglages des parents = bornes) :
+  - **à pied** et en temps normal : toutes les **5 min** ;
+  - **en voiture** (plus de 15 km/h) : **1 min au plus** (15 s en « Équilibré ») ;
+    un départ en voiture est repéré en 1 à 2 min grâce à la position réseau,
+    peu gourmande, relevée chaque minute ;
+  - **téléphone branché** : bien plus serré (10 s en voiture, 1 min à pied,
+    2 min sinon) ;
+  - **économie d'énergie** (jamais si branché) : sur le **Wi-Fi d'une box**
+    (lieu sûr), ou sous un **seuil de batterie** choisi une fois pour toute la
+    famille (Paramètres → Famille : jamais, 15, 20, 30 ou 40 %). Position par le
+    réseau (sans GPS), toutes les 15 min (2 min en voiture, 30 min à l'arrêt),
+    accéléromètre coupé ; les pas dans la maison ne réveillent plus le suivi,
+    c'est la perte du Wi-Fi qui signale un départ. **Feuille verte** sur la
+    batterie de la personne concernée ;
   - toutes les **10 min** à l'arrêt, GPS coupé. L'arrêt est détecté par le
     podomètre et l'accéléromètre, et la position est figée pour ne pas
     enregistrer le « tremblement » du GPS.
 - **Fréquence réglable à distance**, par personne (Paramètres → Famille →
-  Fréquence de suivi) : Économe, Équilibré (par défaut), Précis, ou réglage
+  fiche du membre) : Économe, Équilibré (par défaut), Précis, ou réglage
   libre des trois délais. Le téléphone l'applique à son prochain envoi.
-- File locale en cas de coupure réseau ; reprise après redémarrage du téléphone.
+- **Sans réseau, rien n'est perdu** : les positions sont gardées sur le
+  téléphone (jusqu'à 20 000, soit plusieurs jours de déplacement) puis envoyées
+  dès le retour de la connexion, alertes SOS en premier.
+- **Suivi toujours actif** : il reprend seul après un redémarrage du téléphone
+  ou une mise à jour ; un chien de garde le relance (sous 15 min) s'il est
+  arrêté depuis le volet « Applications actives » d'Android ou par une
+  surcouche ; la notification revient si elle est balayée. Seul « Forcer
+  l'arrêt » dans les réglages Android l'arrête jusqu'à la réouverture de
+  l'appli (règle d'Android) : l'alerte « pas de nouvelles depuis 1 h » prévient
+  alors les parents.
 
 ### Lieux et alertes
 - Lieux (maison, école…) avec icône, couleur, rayon, **personnes concernées**
   et **horaires** (ex. lun–ven 08:00–17:00, créneaux passant minuit).
+- **Pas de fausse sortie de zone** : GPS coupé puis rallumé, ou intérieur sans
+  GPS, le téléphone n'a qu'une position grossière (±500 m à 2 km). Tant qu'elle
+  reste compatible avec la dernière position précise, c'est cette dernière qui
+  est envoyée : ni « départ » ni « nouvelle arrivée » à tort.
 - **Wi-Fi d'un lieu** (optionnel) : quand le téléphone est connecté à ce réseau,
   la personne est affichée dans le lieu (« 🏠 Maison · Wi-Fi »), même si le GPS
   est imprécis à l'intérieur.
@@ -66,27 +93,55 @@ Un serveur **Traccar** collecte, stocke et déclenche les alertes.
 - Notifications **même application fermée** (Firebase, et Telegram en option),
   rédigées en français :
   - arrivée / départ d'un lieu ;
-  - SOS (avec adresse) ;
+  - SOS (avec adresse) : alerte **toujours active**, créée d'office sur le
+    serveur pour chaque compte parent à l'ouverture de l'accueil ;
   - batterie faible ;
   - « je suis bien arrivé·e » ;
   - excès de vitesse ;
   - pas de nouvelles depuis 1 h ;
   - **retour près d'un parent** (proximité calculée par le serveur).
+- **Appli ouverte** : une alerte reçue met à jour tout de suite l'accueil
+  (bandeau SOS, cloche, fiches), sans fermer ni rouvrir l'appli.
+- **Écran des notifications** : lignes compactes regroupées par jour, SOS en
+  bandeau rouge avec « Voir sur la carte » ; le bouton carte n'apparaît que
+  lorsqu'il mène quelque part (pas pour « batterie faible », simple information).
+- **Pastille sur la cloche** de l'accueil : nombre de notifications arrivées
+  depuis la dernière ouverture de l'écran des notifications (« 99+ » au-delà).
 
 ### Historique
 - Jour par jour, du plus récent au plus ancien : arrêts et trajets (marche /
   voiture) avec distance, durée, vitesses moyenne et maximale ; le trajet choisi
   est tracé en gras sur la carte.
 - **Relecture d'une journée** : lecture, pause et curseur horaire.
+- **Dernier déverrouillage** : la carte du membre indique « Déverrouillé il y a
+  12 min » (dernière fois que l'écran de verrouillage a été passé), envoyé avec
+  la position suivante. L'enfant voit sur son accueil ce que sa famille voit.
+- **Couleurs de batterie** : vert avec l'éclair en charge, bleu en temps
+  normal, orange clair ≤ 40 %, orange foncé ≤ 30 %, rouge ≤ 15 %.
+- **Courbe de batterie** : toucher le bouton batterie (« 71 % », en bas à droite
+  du bloc position) d'une carte membre ouvre une fenêtre avec la charge et la décharge de 0 h à 24 h
+  (charge en vert ; décharge en dégradé bleu → orange → rouge selon le niveau,
+  jamais la couleur du membre ; repère pointillé à 15 %), minimum et maximum, décharge moyenne (% par
+  heure) et nombre / durée des recharges ; flèches pour les jours précédents
+  (30 jours).
 - Bilan de la semaine : pas, objectif, distance, temps passé dans chaque lieu.
 
 ### Sécurité de l'enfant
 - **SOS** par appui long (3 s) : part immédiatement, même sans réseau (file
   d'attente persistante).
+- **SMS de secours** : au moment d'un SOS, le téléphone de l'enfant envoie aussi
+  un SMS à chaque parent qui a renseigné son numéro (Paramètres → Compte), avec
+  un lien Google Maps, l'heure, la précision et la batterie. Il passe par le
+  réseau téléphonique, **sans Internet** ; si la position est absente ou
+  ancienne, un 2e SMS suit avec la position fraîche. Autorisation « SMS » à
+  accorder sur le téléphone de l'enfant (proposée à la liaison et dans le
+  check-up).
 - **Faire sonner** le téléphone à distance et **demander sa position** tout de
   suite. La sonnerie passe même en silencieux ; en « Ne pas déranger » aussi si
   l'autorisation « Accès Ne pas déranger » est accordée (réglages enfant →
-  Suivi). Elle s'arrête par une **touche de volume** ou le bouton « Arrêter ».
+  Suivi). Elle s'arrête par une **touche de volume** ou le bouton « Arrêter »
+  sur le téléphone, ou **à distance** : la fenêtre « Faire sonner » du parent
+  montre le compte à rebours (1 min) et un bouton « Arrêter la sonnerie ».
 - **Écoute en direct visible** : un parent peut écouter le micro du téléphone
   de l'enfant. L'enfant voit un écran « Un parent t'écoute » et une
   notification permanente ; rien n'est enregistré (voir
@@ -116,10 +171,47 @@ Un serveur **Traccar** collecte, stocke et déclenche les alertes.
   enfants et des autres parents).
 - Couleurs de profil (palette ou sélecteur libre), photos, objectifs de pas,
   limite de vitesse.
+- **Paramètres → Famille, une fiche par membre** : la liste des membres
+  (avatar, fréquence, objectif de pas, pastille de couleur, « En sommeil »)
+  ouvre une fiche avec l'interrupteur « Membre actif », la fréquence de suivi,
+  l'objectif de pas et la couleur.
+- **Messages d'erreur simples** en français (« Pas de connexion au serveur »,
+  « Le serveur ne répond pas pour le moment »…), jamais de message technique
+  ni d'adresse du serveur à l'écran.
 - **Ordre d'affichage des membres** par glisser-déposer (Paramètres → Famille),
   partagé par toute la famille : liste, carte, historique.
+- **Désactiver un membre** provisoirement (Paramètres → Famille → Membres
+  affichés) : il disparaît de l'accueil et de la carte pour toute la famille.
+  Il disparaît aussi de la carte des enfants ; sur son propre téléphone, il
+  garde « Moi » pour se situer. Il n'apparaît plus nulle part dans l'appli :
+  compteur « N sur N en ligne », bilan de la semaine, historique, liste des
+  notifications (et pastille de la cloche), lieux, bandeaux de proximité,
+  réglages de fréquence, de pas et de couleurs ; la ligne Famille indique
+  « 3 membres · 1 désactivé ».
+  **Son téléphone se met en sommeil** : plus rien ne part (ni position, ni pas,
+  ni alertes) ; il vérifie environ toutes les 15 min (au rythme permis par
+  Android) s'il a été réactivé, et tout de suite quand un parent touche
+  l'interrupteur (réveil Firebase). Son accueil affiche « En sommeil ». Les
+  alertes du serveur (sauf SOS) ne visent plus son appareil (pas de « pas de
+  nouvelles »). **Le bouton SOS marche toujours** : il réveille le téléphone
+  pour 2 h et l'alerte s'affiche partout. Il faut que le téléphone ait l'accès
+  famille (QR code récent), sinon il ne peut pas lire qu'il est désactivé.
+  Cet accès (valable un an) est renouvelé automatiquement par l'appli d'un
+  parent administrateur ; s'il expire, le check-up de l'enfant le signale.
+- **Synchro légère** : à l'ouverture de l'accueil, l'appli ne renvoie plus
+  tous les réglages de la famille au serveur ; elle lit ce qui existe et
+  n'envoie que ce qui manque, et seulement si la famille ou les lieux ont
+  changé (ou toutes les 6 h au plus).
+- **SOS jamais perdu** : une alerte en attente d'envoi n'est jamais
+  abandonnée, même si le serveur est en panne plusieurs heures. Le bandeau
+  SOS est tout en haut de l'accueil des parents, et le bouton SOS juste sous
+  l'état du suivi sur le téléphone de l'enfant (utilisable aussi avec le
+  lecteur d'écran TalkBack).
+- **Check-up du téléphone** (Paramètres, en tête) : connexion au serveur,
+  notifications autorisées, téléphone inscrit aux alertes, alerte SOS active,
+  et, si la position est partagée, suivi actif et autorisations.
 - Verrouillage par **PIN** ou **empreinte**, délai de reverrouillage réglable
-  (1 min → jamais).
+  (1 min → jamais). **Modifier le code PIN parent** : Paramètres → Sécurité.
 - **Mise à jour depuis l'application** : notification quand une version sort,
   téléchargement, vérification SHA-256, installation ; recherche à la demande
   dans Paramètres → À propos.
@@ -129,10 +221,30 @@ Un serveur **Traccar** collecte, stocke et déclenche les alertes.
 
 ### Côté enfant
 - Écran simple : état du suivi, pas du jour, SOS, « je suis bien arrivé·e ».
+- **Mises à jour** : notification et bandeau sur l'accueil de l'enfant aussi
+  (téléchargement et installation en deux touches).
 - Carte de la famille : l'enfant s'y voit, avec ses frères et sœurs et les
   parents qui partagent leur position.
-- Réglages protégés par le PIN parent, rangés par catégories : Suivi, Écoute en
-  direct, Sécurité, À propos.
+- **Localisation éteinte** : bandeau rouge sur l'accueil (enfant, et parent qui
+  partage sa position) avec un bouton « Activer la localisation » qui ouvre le
+  réglage Android.
+- **Check-up du téléphone** (réglages, en tête) : tout ce qu'il faut pour un
+  suivi fiable, au vert ou à corriger d'un bouton — localisation du téléphone
+  allumée, liaison, suivi actif,
+  dernier envoi, accès famille, localisation « Toujours », activité,
+  notifications, batterie, et en facultatif micro / affichage par-dessus /
+  « Ne pas déranger ».
+- **Code d'invitation en 8 cases** : un collage les remplit d'un coup, la
+  liaison part dès le 8e chiffre (bouton « Coller le code »).
+- **Lecture du QR code** en portrait, avec un cadre de visée au centre, une
+  lampe et une lecture automatique.
+- **Liaison sans configuration** : « Enfant », code PIN parent, puis QR code ou
+  code d'invitation ; les autorisations s'enchaînent ensuite avec un seul
+  bouton. Aucune adresse ni clé n'est affichée, ni côté enfant ni dans le QR
+  code côté parent.
+- Réglages protégés par le PIN parent, rangés par catégories : Suivi (état,
+  « Relier de nouveau », démarrer / arrêter), Écoute en direct, Sécurité
+  (modifier le code PIN parent, changer de mode), À propos.
 
 ### Garder la position du parent privée
 
@@ -279,7 +391,9 @@ docker compose exec -T tracker-db psql -v ON_ERROR_STOP=1 -U tracker -d tracker 
 4. Appliquer la rétention.
 
 Le service `config-api` (dépôt d'APK) se déploie à part, sur `<domaine-famille>`
-chemin `/apk`. Définis un code d'accès propre à ton instance (`KW_APK_CODE`).
+chemin `/apk`. Définis un code d'accès propre à ton instance (`KW_APK_CODE`) :
+**il n'y a plus de code par défaut**, sans lui la page web du dépôt reste fermée
+(les mises à jour des téléphones ne sont pas concernées).
 
 ### Variables d'environnement
 
@@ -335,16 +449,14 @@ Secrets GitHub nécessaires :
 2. **Ajouter un enfant** : Paramètres → Famille → « Ajouter un enfant » →
    prénom → un QR code (ou un code d'invitation) s'affiche.
    Le compte Traccar du parent doit pouvoir créer des appareils.
-3. **Téléphone enfant** : installer l'APK, choisir « Enfant » (même PIN), puis
-   Réglages (cadenas) → **Suivi** → « Scanner le QR code » (ou, à distance,
-   « J'ai un code d'invitation » et les 8 chiffres) → démarrer le suivi.
-4. Sur le téléphone de l'enfant, accorder :
-   - la localisation **« Toujours autoriser »** ;
-   - l'activité physique (podomètre) ;
-   - les notifications ;
-   - l'exemption d'optimisation de la batterie ;
-   - et, pour l'écoute en direct, le micro et l'affichage par-dessus les autres
-     applications.
+3. **Téléphone enfant** : installer l'APK, choisir « Enfant », créer le code
+   PIN parent, puis **« Scanner le QR code »** (ou, à distance, taper les 8
+   chiffres du code d'invitation). Aucune adresse ni clé à voir ou à saisir :
+   le téléphone se relie tout seul et le suivi est activé.
+4. L'appli enchaîne ensuite les autorisations avec un seul bouton :
+   localisation, puis **« Toujours autoriser »**, activité physique,
+   notifications, batterie sans restriction ; et, en facultatif, le micro et
+   l'affichage par-dessus (écoute en direct) et « Ne pas déranger ».
 
    Vérifier qu'une position arrive écran éteint et remonte après une coupure
    réseau.

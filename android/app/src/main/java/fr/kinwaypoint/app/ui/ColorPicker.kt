@@ -206,7 +206,7 @@ fun ColorPickerDialog(initial: Color, title: String, onDismiss: () -> Unit, onPi
                         val c = parseHex(hex)!!
                         Box(
                             Modifier
-                                .size(30.dp)
+                                .size(40.dp)
                                 .clip(CircleShape)
                                 .background(c)
                                 .border(2.dp, if (c.toHex() == current.toHex()) MaterialTheme.colorScheme.onSurface else Color.Transparent, CircleShape)

@@ -74,7 +74,11 @@ demande pas de mise à jour. En cas de doute, mettre à jour.
 - L'identifiant d'appareil Traccar est le secret d'envoi des positions : ne
   jamais l'écrire dans un journal ni une capture.
 - Écoute en direct : toujours visible côté enfant, jamais d'enregistrement.
-  Ne pas proposer d'écoute ou de suivi cachés.
+  Ne pas proposer d'écoute ou de suivi cachés. La constante
+  `ListenService.ALERT_CHILD_ON_START` règle seulement l'alerte PROACTIVE
+  (écran plein qui s'ouvre) ; la notification permanente, le point vert et le
+  bandeau dans l'appli restent affichés quelle que soit sa valeur. Ne jamais
+  ajouter de réglage qui masquerait TOUT indicateur.
 
 ## Conventions de code
 
@@ -101,6 +105,53 @@ demande pas de mise à jour. En cas de doute, mettre à jour.
   gris = hors ligne ou neutre ; la couleur du membre est réservée à l'avatar, à
   l'objectif de pas et à l'action principale. « Ajouter un enfant » n'existe que
   dans Paramètres → Famille.
+- Téléphone enfant : jamais de champ technique (adresse, identifiant, jeton)
+  à l'écran. La liaison passe par `ChildLinkScreen` (QR ou code, via
+  `resolveConfigCode`), qui active le suivi puis enchaîne les autorisations.
+  Le QR affiché côté parent ne montre ni serveur ni identifiant en clair.
+- Fiches de la carte (`EntryCard`) : structure fixe, une information absente
+  s'affiche « — » au lieu de faire disparaître sa ligne ; pas de pastilles ni de
+  date complète, pas de podomètre. Un seul tracé dessiné : celui de la fiche
+  affichée.
+- Check-up (`Checkup.kt`) : `CheckItem` (bon / à corriger / facultatif, bouton
+  « Corriger »), affiché par `CheckupRow` + `CheckupDialog` en tête des
+  réglages enfant et parent. Toute nouvelle autorisation ou condition de bon
+  fonctionnement s'y ajoute (et dans `permissionSteps` pour la liaison).
+  Ne pas confondre l'autorisation de localisation (`fineLocation`) et
+  l'interrupteur général du téléphone (`locationEnabled`,
+  `LocationManagerCompat.isLocationEnabled`, suivi en direct par
+  `PROVIDERS_CHANGED_ACTION`) : les deux sont vérifiés.
+- QR code : `QrScanActivity` (portrait, cadre central = seule zone lue,
+  `framingRectSize`), appelée par `PlatformActions.scanQr`. Ne pas revenir à
+  l'écran zxing par défaut (paysage).
+- Accueil parent : décor dans `HomeDecor.kt` (`HomeBackdrop`, `RoundIconButton`,
+  `TitleUnderline`, `MapHeroCard`, `WeeklyCard`, `MembersHeader`) ; couleurs
+  tirées du thème pour rester lisible en mode sombre.
+- Tracés sur la carte : bouton bascule `Timeline` (`RoundIconButton(active = …)`,
+  rempli quand actif), préférence `traces` du fichier `map` ; coupé = aucun tracé.
+- Vue satellite : calque raster `SATELLITE_LAYER` (orthophotos IGN,
+  Géoplateforme WMTS, sans clé) ajouté par `prepareLayers` sous le premier
+  calque de texte du fond, masqué par défaut ; `KinMapState.satellite` /
+  `toggleSatellite` (choix mémorisé). Hors de France, pas de photo.
+- Courbe de batterie (`BatteryCurve`) : vert = charge, décharge en dégradé
+  calé sur le niveau (`dischargeStops`, mêmes teintes que `batteryColor`) ;
+  jamais la couleur du membre (un membre vert se confondait avec la charge).
+- Erreurs à l'écran : toujours `friendlyError(throwable, "repli")` (Common.kt),
+  jamais `it.message` brut (anglais, adresse du serveur). Détail technique dans
+  `Log` seulement. `TrackingStatus.lastError` est déjà traduit.
+- Couleurs : jetons d'`AppColors` (Theme.kt), déclinés clair / sombre :
+  `warningStrong` (bouton plein orange à texte blanc), `warningGradient`,
+  `okGradient`, `listen` (violet écoute / famille), `weeklySoft` /
+  `weeklyIcon`. Pas de `Color(0xFF…)` en dur dans un écran (hors dessins).
+  Texte orange sur fond clair : `0xFFE67700`, jamais l'ambre `F59F00`.
+- Paramètres → Famille : une ligne par membre → fiche (`memberSheetFor`,
+  `MemberSettingRow`) ; ne pas recréer une carte par réglage qui répète la
+  liste des membres. Titres de section : `IconBadge` (pas d'emoji).
+- Cibles tactiles ≥ 48 dp (ou 44 dp pour une croix dans un bandeau) ;
+  éléments sans texte (pastilles de couleur, jours, chiffres de la carte) :
+  `semantics { contentDescription … }` pour le lecteur d'écran.
+- Boucles d'actualisation (tracés, carte des parents) : attendre
+  `lifecycle.currentStateFlow` ≥ STARTED à chaque tour (rien en arrière-plan).
 - Curseurs : toujours `KwSlider` (poignée ronde contourée, piste fine), jamais
   le `Slider` Material brut. Rangées de gélules (`FilterChip`) dans un
   `FlowRow` pour qu'elles passent à la ligne au lieu d'être écrasées.
@@ -121,6 +172,11 @@ demande pas de mise à jour. En cas de doute, mettre à jour.
    `TZID` ; format couvert par `PlaceScheduleTest`.
 6. **Android coupe le suivi**, pas le serveur : service au premier plan,
    localisation « toujours », exemption batterie, tests sur vrais téléphones.
+   `TrackingWatchdog` (WorkManager) relance le service s'il est activé mais
+   arrêté ; il ne relance jamais un suivi désactivé volontairement
+   (`config.enabled`). Toujours passer `enabled = false` AVANT d'arrêter le
+   service pour un arrêt voulu. « Forcer l'arrêt » annule tout jusqu'à la
+   réouverture de l'appli : rien à faire côté code.
 7. **Docker / Dokploy** : volumes avec `name:` fixe ; service base nommé
    `tracker-db` (l'alias `db` est déjà pris) ; heap Traccar réglé par
    `entrypoint` + `command`, pas `JAVA_OPTS`.
@@ -134,7 +190,9 @@ demande pas de mise à jour. En cas de doute, mettre à jour.
 10. **Podomètre** : `TYPE_STEP_COUNTER` ne donne rien tant qu'on ne marche
     pas. La valeur du jour est relue dans les préférences (`stepsToday`) pour
     que chaque position parte avec ses pas ; côté parent, une position sans pas
-    garde ceux de la précédente du même jour (`keepSteps`).
+    garde ceux de la précédente du même jour (`keepSteps`). À l'affichage,
+    toujours `MemberPosition.stepsToday()` : une position d'hier compte 0 pas
+    après minuit (téléphone resté muet depuis la veille).
 11. **Autres parents** : comptes créés par l'appli d'un administrateur
     (`createParentAccount`), jamais administrateurs. Le partage de la famille
     (`shareFamilyWithParents` : appareils hors mode fantôme et lieux) tourne
@@ -150,21 +208,135 @@ demande pas de mise à jour. En cas de doute, mettre à jour.
     `notificationTokens` et que `COMMAND_CLIENT_SERVICE_ACCOUNT` est défini,
     Traccar envoie TOUTES les commandes par Firebase avec leur seul type (sans
     `data`) et ne les met jamais en file. Les demandes avec contenu (sonner,
-    écoute en direct) passent donc par des attributs de l'appareil (`kwRing`,
-    `kwListen`) que le téléphone lit au réveil Firebase et après chaque envoi
+    écoute en direct, arrêt de la sonnerie) passent donc par des attributs de
+    l'appareil (`kwRing`, `kwRingStop`, `kwListen`) que le téléphone lit au réveil Firebase et après chaque envoi
     (`RemoteActions`) ; la commande `custom` ne sert que de secours sans Firebase.
 14. **Fréquence de suivi à distance** : attributs `kwIntNormal`, `kwIntMoving`,
     `kwIntStill` (secondes) de l'appareil, lus par `RemoteActions` et appliqués
     par `TrackingService.reload()`. Il faut un accès famille configuré sur le
     téléphone (jeton parent ou lecteur), sinon rien n'est lu.
 15. **Wi-Fi** : `wifiOn` (activé ou non) et `ssid` (nom, seulement si la
-    localisation est accordée et activée). `FixQueue` en version 4 (colonne
-    `wifi_on`) : toute nouvelle colonne passe par une montée de version.
+    localisation est accordée et activée). `FixQueue` en version 5 (colonnes
+    `wifi_on`, `eco`) : toute nouvelle colonne passe par une montée de version.
 16. **Sonnerie** (`RingAlarm`) : forcer le son en « Ne pas déranger » exige
     l'autorisation `ACCESS_NOTIFICATION_POLICY` accordée à la main par
     l'utilisateur ; le mode sonnerie et le filtre sont rétablis à l'arrêt. Les
-    touches de volume sont captées par une `MediaSession` active pendant la
-    sonnerie (marche écran allumé ; écran éteint, cela dépend du fabricant).
+    touches de volume sont détectées par la diffusion
+    `android.media.VOLUME_CHANGED_ACTION` (toute variation de volume après la
+    première seconde arrête la sonnerie) et, en plus, par une `MediaSession`
+    (qui ne reçoit pas les touches sur tous les téléphones). Pendant la
+    sonnerie, le téléphone relit `kwRingStop` toutes les 3 s : l'arrêt à
+    distance ne dépend pas du réveil Firebase, parfois retardé. Une demande
+    `kwRing` antérieure au dernier arrêt n'est jamais rejouée.
+17. **Membre désactivé** : attribut `kwHidden` de l'appareil (`setHidden`),
+    filtré seulement à l'affichage, pour TOUT le monde : accueil parent
+    (`shownMembers`, y compris le compteur « N sur N en ligne » de
+    `MapHeroCard`), carte (`FamilyMapScreen` filtre `hidden`, y compris la
+    carte des enfants et son message « personne d'autre »). Tout compteur de
+    membres affiché part de la liste filtrée. Bilan, historique, lieux,
+    bandeaux de proximité, notifications de la cloche (et sa pastille) et
+    réglages par membre (fréquence, pas, couleurs, ordre) le masquent aussi.
+    Exception voulue : « Moi » reste TOUJOURS affiché sur
+    son propre téléphone (désactivé ou fantôme), pour se situer.
+    Gardent la liste complète : le suivi, les réglages d'ensemble (économie,
+    vitesse, SMS, partage), les lieux enregistrés (`savePlace`) et la carte
+    « Membres affichés » (pour le réactiver). Un SOS (en cours ou dans la
+    liste des notifications) n'est jamais masqué.
+    **Sommeil** (`service/Sleep.kt`) : `RemoteActions` lit `kwHidden` de son
+    propre appareil, passe en sommeil (`Sleep.set`) et arrête le service ;
+    `TrackingService.start/ping/reload` ne font rien en sommeil, sauf `sos()`
+    (`Sleep.wakeForSos` : éveillé 2 h). En sommeil, seul `TrackingWatchdog`
+    relit l'état (`RemoteActions.check(force)`), plus le réveil Firebase envoyé
+    par l'interrupteur (`locateNow`). Côté serveur, `syncAlertDevices` passe
+    les règles `kwRule` (sauf SOS) en `always = false` + liens vers les seuls
+    appareils affichés tant qu'un membre est désactivé (sinon « pas de
+    nouvelles » partirait) ; depuis un administrateur, pour les règles de TOUS
+    les parents (`?all=true`), liens vérifiés avant de passer `always` à faux,
+    et relancé après chaque activation d'alerte. Check-up : en sommeil =
+    normal, pas « à corriger ». En sommeil, pas de bouton « bien là » ni
+    « Démarrer ». Nouvelle liaison ou changement de mode : `resetRemoteState()`
+    (plus de sommeil ni d'accès expiré hérités).
+    **Accès famille (jeton lecteur, 1 an)** : renouvelé 60 jours avant la fin
+    par l'appli d'un parent administrateur et posé dans l'attribut `kwViewer`
+    de chaque téléphone d'enfant (`shareViewerToken`), adopté par
+    `RemoteActions`. Un refus 401 marque l'accès expiré (check-up enfant).
+    `RemoteActions.check` est protégé par un `Mutex` ; `ownDevice` filtre par
+    `uniqueId` côté serveur.
+18. **SOS** : envoyé en `alarm=sos` (minuscules, comme `Position.ALARM_SOS`
+    de Traccar et le modèle `alarm.vm`) ; en interne la file garde « SOS ».
+    La règle de notification `AlertRule.SOS` est créée d'office par chaque
+    appli parent à l'ouverture de l'accueil (les règles Traccar sont propres à
+    chaque compte) ; elle n'a pas d'interrupteur.
+19. **Appli ouverte** : la connexion en direct (`/api/socket`) ne transmet les
+    événements que des règles qui ont le notificateur `web` (toujours le
+    mettre). En plus, chaque notification Firebase reçue émet
+    `PushService.alerts`, que l'accueil parent écoute pour s'actualiser aussitôt ;
+    contrôle de secours chaque minute même connecté en direct.
+
+20. **Fausses sorties de zone** : `TrackingService.guardCoarse` remplace une
+    position grossière (précision > 100 m) par la dernière position précise
+    (< 6 h) tant que la distance entre les deux reste dans la somme de leurs
+    marges d'erreur ; la précision envoyée reste la vraie. Ne pas envoyer de
+    position grossière brute aux règles de lieux (arrivée / départ).
+
+21. **Cadence** : `TrackingService.currentIntervalMs` décide selon arrêt /
+    voiture (`inVehicle`, vitesse > `VEHICLE_KMH`, 3 min de tolérance) /
+    mesure après départ (`probeUntilElapsed`, 2 min) / marche (`boosting`) /
+    branché (`pluggedIn`, `ACTION_POWER_CONNECTED`). Toute bascule appelle
+    `registerLocation()` pour réappliquer l'intervalle. La cadence « en
+    déplacement » des parents s'applique à la voiture.
+    **Économie** (`eco`, jamais branché) : Wi-Fi d'une box (`onBoxWifi`,
+    réseau Wi-Fi non facturé au volume, suivi par `networkCallback`) hors
+    voiture, ou batterie ≤ `saverBelow` (attribut `kwSaverBelow` posé sur tous
+    les appareils par `setSaverBelow`, lu par `RemoteActions`). Réseau seul
+    (pas de GPS), intervalles ≥ 15 min, accéléromètre coupé, pas ignorés sur le
+    Wi-Fi. L'état part avec chaque position (`eco`, colonne `eco` de la
+    `FixQueue` v5) et s'affiche par une feuille verte. Couleurs de batterie :
+    toujours `batteryColor()`.
+
+22. **SMS de secours** : chaque appli parent écrit son numéro (attribut
+    `kwPhone` de son compte, `setOwnPhone`) dans l'attribut `kwSosPhones`
+    (JSON `{"idCompte": "numéro"}`) de chaque appareil d'enfant
+    (`shareSosPhone`, à chaque synchro de l'accueil). Le téléphone de l'enfant
+    le lit via `RemoteActions` et le garde (`SosSms.remember`) pour envoyer le
+    SMS sans Internet au moment du SOS (`SosSms.send`, autorisation
+    `SEND_SMS`). Seulement pour le SOS, jamais pour « bien arrivé ».
+
+23. **Dernier déverrouillage** : `ACTION_USER_PRESENT` (récepteur déclaré
+    dans `TrackingService`, pas dans le manifeste), heure gardée dans les
+    préférences `unlock`, envoyée au moment de l'envoi (paramètre `unlock`,
+    secondes) — pas de colonne dans la `FixQueue`. Affiché côté parent
+    (`MemberPosition.unlockAt`) ; l'accueil de l'enfant dit ce qui est
+    partagé (transparence, jamais de suivi caché).
+
+25. **Serveur config-api** : pas de code par défaut pour le dépôt d'APK
+    (`KW_APK_CODE` vide = page fermée, 503 ; `latest.json` / APK restent
+    publics), verrou `LOGIN_TRIES` de 10 essais par IP / 15 min (IP réelle =
+    dernière entrée de `X-Forwarded-For`, `Handler.client_ip`), état des
+    variables au démarrage (`preflight`, jamais leur valeur), cookie signé
+    avec `KW_ADMIN_TOKEN` ou une clé aléatoire (jamais vide), `Content-Length`
+    borné, purge horaire (`janitor`) : le contenu des codes de configuration
+    (dont l'identifiant d'appareil) est effacé après usage ou expiration.
+26. **Relais audio** : deux secrets (auditeur gardé par le parent, `pub` seul
+    dans `kwListen`), `MAX_SUBS = 1`, 3 salles par IP, `kwListen` effacé en
+    fin d'écoute (`clearListen`). Tester en local avec `websockets` comme dans
+    la session de durcissement (espion refusé 4403, 2e auditeur 4429).
+
+24. **File d'envoi** : une position n'est écartée qu'après 10 refus 4xx du
+    serveur (`RejectedException`, hors 408/429) ; une panne (5xx, proxy,
+    coupure) n'écarte jamais rien, et une ligne avec `alarm` (SOS, bien
+    arrivé) n'est JAMAIS supprimée.
+
+27. **Synchro de l'accueil parent** (liens comptes / appareils / lieux) :
+    relancée seulement si sa signature change (membres, mode fantôme, lieux,
+    proximité, compte) ou après 6 h (préférences `home_sync`). Toujours
+    « lire puis n'envoyer que ce qui manque » : `linkedIds` (GET
+    `api/devices|geofences|notifications?userId=|deviceId=`), `permission`,
+    `devicesById` (un seul GET d'appareils, objets modifiés EN PLACE avant
+    chaque PUT complet pour ne pas s'écraser entre réglages), `syncPlaceLinks`.
+    Si une lecture échoue (compte non administrateur…), on envoie tout comme
+    avant : un lien déjà présent est sans effet. Ne jamais remettre un envoi
+    systématique par appareil × lieu × parent à chaque ouverture.
 
 ## Git
 

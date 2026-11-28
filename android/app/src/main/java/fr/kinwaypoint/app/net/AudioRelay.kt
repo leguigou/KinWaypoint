@@ -47,6 +47,15 @@ object AudioRelay {
 
     fun url(relay: String, room: String, role: String, secret: String) = "$relay/$room?role=$role&secret=$secret"
 
+    /**
+     * Le parent ouvre la salle avec DEUX secrets : le sien (auditeur), qui ne quitte jamais
+     * son téléphone, et celui du micro (pub), seul écrit dans l'attribut kwListen. Ce dernier
+     * est lisible avec l'accès famille présent sur les téléphones d'enfants : il permet de
+     * diffuser, jamais d'écouter. Un relais plus ancien ignore « pub » (même secret pour tous).
+     */
+    fun listenerUrl(relay: String, room: String, listenerSecret: String, micSecret: String) =
+        "$relay/$room?role=sub&secret=$listenerSecret&pub=$micSecret"
+
     /** Commande transmise au téléphone de l'enfant : « listen:<salle>:<secret>:<horodatage> ». */
     fun command(room: String, secret: String) = "listen:$room:$secret:${System.currentTimeMillis() / 1000}"
 

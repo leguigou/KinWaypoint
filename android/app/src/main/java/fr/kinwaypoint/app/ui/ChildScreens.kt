@@ -28,8 +28,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.BatteryFull
+import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.GpsFixed
@@ -38,6 +40,7 @@ import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.LocationOff
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Map
@@ -72,6 +75,10 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
@@ -95,6 +102,7 @@ import fr.kinwaypoint.app.data.SettingsRepository
 import fr.kinwaypoint.app.data.TrackingConfig
 import fr.kinwaypoint.app.service.TrackingService
 import fr.kinwaypoint.app.service.TrackingStatusState
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** Écran que voit l'enfant : état du suivi et bouton SOS. Rien ne peut y être modifié. */
@@ -105,7 +113,10 @@ fun ChildHomeScreen(
     permissions: PermissionSnapshot,
     actions: PlatformActions,
     onOpenSettings: () -> Unit,
+    /** Relier ce téléphone (QR ou code), après le PIN parent. */
+    onLink: () -> Unit = onOpenSettings,
 ) {
+    val asleep = rememberAsleep()
     val context = LocalContext.current
     var parentsOpen by remember { mutableStateOf(false) }
 
@@ -150,10 +161,29 @@ fun ChildHomeScreen(
                 }
             }
 
-            if (!config.isValid || !config.enabled) {
+            // Nouvelle version : bandeau visible aussi par l'enfant (téléchargement et installation).
+            UpdateBanner()
+            if (config.isValid && !permissions.locationEnabled) LocationOffBanner(actions)
+
+            if (!config.isValid) {
+                // Pas encore relié : un seul bouton, le parent scanne ou tape le code.
+                SectionCard(container = SoftOrange) {
+                    Text("Téléphone pas encore relié", style = MaterialTheme.typography.titleMedium, color = AppTheme.colors.onSoftWarning)
+                    Text(
+                        "Un parent le relie à la famille avec un QR code ou un code d'invitation. Rien d'autre à régler.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AppTheme.colors.onSoftWarning.copy(alpha = 0.8f),
+                    )
+                    Button(onClick = onLink, shape = CircleShape, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                        Icon(Icons.Default.QrCodeScanner, contentDescription = null)
+                        Spacer(Modifier.size(10.dp))
+                        Text("Relier ce téléphone")
+                    }
+                }
+            } else if (!config.enabled) {
                 InfoCard(
-                    title = "Suivi pas encore activé",
-                    detail = "Un parent doit le régler avec le cadenas en haut à droite.",
+                    title = "Suivi arrêté",
+                    detail = "Un parent peut le relancer avec le cadenas en haut à droite.",
                     container = SoftOrange,
                     icon = Icons.Default.Schedule,
                 )
@@ -170,6 +200,53 @@ fun ChildHomeScreen(
                     container = SoftGreen,
                     icon = androidx.compose.material.icons.Icons.Default.Hearing,
                     tint = AppTheme.colors.success,
+                )
+            }
+
+            // SOS juste sous l'état du suivi : jamais besoin de faire défiler pour le trouver.
+            // Il marche toujours, même téléphone en sommeil.
+            if (config.isValid) {
+                SosHoldButton(
+                    onTrigger = {
+                        if (!permissions.fineLocation) {
+                            actions.requestLocation()
+                        } else {
+                            TrackingService.sos(context)
+                            Toast.makeText(context, "Alerte SOS déclenchée", Toast.LENGTH_LONG).show()
+                        }
+                    },
+                )
+                SosFeedback(status)
+            }
+
+            if (config.canSeeParents || (config.isValid && config.enabled)) {
+                // Grande carte bien visible, comme sur l'accueil des parents.
+                MapHeroCard(
+                    status = "Ma famille",
+                    online = 0,
+                    total = 0,
+                    onClick = { parentsOpen = true },
+                )
+            }
+
+            // En sommeil, rien ne part : pas de faux « message envoyé ».
+            if (config.isValid && config.enabled && !asleep) {
+                OutlinedButton(
+                    onClick = {
+                        TrackingService.checkIn(context)
+                        Toast.makeText(context, "Message envoyé à ta famille ✅", Toast.LENGTH_LONG).show()
+                    },
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                    shape = CircleShape,
+                ) { Text("✅ Je suis bien là") }
+            }
+
+            // Transparence : ce que la famille voit de ce téléphone.
+            if (config.isValid && config.enabled && !asleep) {
+                Text(
+                    "Ta famille voit : ta position, ta batterie, tes pas et l'heure de ton dernier déverrouillage.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Muted,
                 )
             }
 
@@ -195,44 +272,6 @@ fun ChildHomeScreen(
 
             PermissionWarnings(permissions, actions)
 
-            if (config.canSeeParents || (config.isValid && config.enabled)) {
-                FilledTonalButton(
-                    onClick = { parentsOpen = true },
-                    modifier = Modifier.fillMaxWidth().height(56.dp),
-                    shape = CircleShape,
-                ) {
-                    Icon(Icons.Default.Map, contentDescription = null)
-                    Spacer(Modifier.size(10.dp))
-                    Text("Ouvrir la carte")
-                }
-            }
-
-            if (config.isValid && config.enabled) {
-                OutlinedButton(
-                    onClick = {
-                        TrackingService.checkIn(context)
-                        Toast.makeText(context, "Message envoyé : tu es bien arrivé·e ✅", Toast.LENGTH_LONG).show()
-                    },
-                    modifier = Modifier.fillMaxWidth().height(52.dp),
-                    shape = CircleShape,
-                ) { Text("✅ Je suis bien arrivé·e") }
-            }
-
-            if (config.isValid) {
-                Spacer(Modifier.height(4.dp))
-                SosHoldButton(
-                    onTrigger = {
-                        if (!permissions.fineLocation) {
-                            actions.requestLocation()
-                        } else {
-                            TrackingService.sos(context)
-                            Toast.makeText(context, "Alerte SOS déclenchée", Toast.LENGTH_LONG).show()
-                        }
-                    },
-                )
-                SosFeedback(status)
-            }
-
             TextButton(onClick = onOpenSettings, modifier = Modifier.align(Alignment.CenterHorizontally)) {
                 Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.size(6.dp))
@@ -253,20 +292,15 @@ fun ChildSettingsScreen(
     onClose: () -> Unit,
     onChangePin: () -> Unit,
     onChangeMode: () -> Unit,
+    /** Relier de nouveau ce téléphone (QR ou code d'invitation). */
+    onRelink: () -> Unit = {},
 ) {
+    val asleep = rememberAsleep()
     val context = LocalContext.current
+    val accessExpired = remember(status.lastSentAt) { fr.kinwaypoint.app.service.RemoteActions.accessExpired(context) }
     val scope = rememberCoroutineScope()
 
-    // Clé = config : si la configuration change (code reçu, enregistrement), les champs suivent.
-    var serverUrl by remember(config) { mutableStateOf(config.serverUrl) }
-    var deviceId by remember(config) { mutableStateOf(config.deviceId) }
-    var interval by remember(config) { mutableStateOf(config.intervalSeconds.toString()) }
-    // Accès « Voir mes parents » (rempli par QR ou code, jamais saisi à la main).
-    var viewerApi by remember(config) { mutableStateOf(config.apiUrl) }
-    var viewerToken by remember(config) { mutableStateOf(config.viewerToken) }
     var confirmModeChange by remember { mutableStateOf(false) }
-    var showConfigCode by remember { mutableStateOf(false) }
-    var scannedLink by remember { mutableStateOf<String?>(null) }
 
     // Catégorie ouverte (null = liste) ; retour = revenir à la liste, puis verrouiller.
     var category by remember { mutableStateOf<String?>(null) }
@@ -276,16 +310,8 @@ fun ChildSettingsScreen(
     fun save(enabled: Boolean, then: () -> Unit = {}) {
         scope.launch {
             // copy : les cadences en mouvement / à l'arrêt réglées par les parents sont conservées.
-            repository.save(
-                config.copy(
-                    serverUrl = serverUrl,
-                    deviceId = deviceId,
-                    intervalSeconds = (interval.toIntOrNull() ?: fr.kinwaypoint.app.data.DEFAULT_INTERVAL_SECONDS).coerceIn(15, 3600),
-                    enabled = enabled,
-                    apiUrl = viewerApi,
-                    viewerToken = viewerToken,
-                ),
-            )
+            // Aucun champ technique ici : la configuration vient du QR code ou du code d'invitation.
+            repository.save(config.copy(enabled = enabled))
             then()
         }
     }
@@ -315,22 +341,74 @@ fun ChildSettingsScreen(
             }
 
             // --- Liste des catégories ------------------------------------------------
+            // Check-up du téléphone : tout ce qu'il faut pour un suivi fiable, en un coup d'œil.
+            val checks = listOf(
+                CheckItem(
+                    Icons.Default.QrCodeScanner, "Relié à la famille",
+                    if (config.isValid) "Les positions partent vers le serveur familial." else "Pas encore relié : QR code ou code d'invitation.",
+                    ok = config.isValid, fixLabel = "Relier", fix = onRelink,
+                ),
+                CheckItem(
+                    Icons.Default.MyLocation, "Suivi actif",
+                    when {
+                        asleep -> "En sommeil : un parent a désactivé ce téléphone. Le SOS marche toujours."
+                        status.running -> "Le suivi tourne en arrière-plan."
+                        else -> "Le suivi est arrêté."
+                    },
+                    // En sommeil, c'est voulu par un parent : rien à corriger ici.
+                    ok = asleep || (status.running && config.enabled),
+                    fixLabel = "Démarrer",
+                    fix = { if (config.isValid) save(enabled = true) { TrackingService.start(context) } else onRelink() },
+                ),
+                CheckItem(
+                    Icons.Default.CloudOff, "Dernier envoi réussi",
+                    when {
+                        status.lastOk == true && status.lastSentAt != null -> "Position reçue par le serveur ${relativeTime(status.lastSentAt!!)}."
+                        status.lastOk == false -> "Échec : ${status.lastError ?: "réseau"}" + if (status.queued > 0) " · ${status.queued} en attente" else ""
+                        else -> "Pas encore d'envoi depuis l'ouverture de l'appli."
+                    },
+                    ok = status.lastOk != false,
+                ),
+                CheckItem(
+                    Icons.Default.Link, "Accès famille",
+                    when {
+                        !config.canSeeParents -> "Relie de nouveau avec le QR code pour les actions à distance."
+                        accessExpired -> "Accès expiré : un parent doit relier ce téléphone de nouveau (QR code ou code)."
+                        else -> "Sonnerie, écoute et fréquence à distance possibles."
+                    },
+                    ok = config.canSeeParents && !accessExpired, fixLabel = "Relier", fix = onRelink,
+                ),
+                CheckItem(
+                    Icons.Default.Sms, "Numéros des parents (SMS de SOS)",
+                    fr.kinwaypoint.app.service.SosSms.phones(context).size.let { n ->
+                        if (n == 0) "Aucun parent n'a encore renseigné son numéro (Paramètres → Compte sur son téléphone)."
+                        else "$n parent${if (n > 1) "s" else ""} prévenu${if (n > 1) "s" else ""} par SMS en cas de SOS."
+                    },
+                    ok = fr.kinwaypoint.app.service.SosSms.phones(context).isNotEmpty(),
+                    optional = true,
+                ),
+            ) + permissionChecks(permissions, actions, withListen = allowListen)
+            var checkupOpen by remember { mutableStateOf(false) }
+            if (checkupOpen) CheckupDialog("Check-up du téléphone", checks, onDismiss = { checkupOpen = false })
+
             if (category == null) {
+                CheckupRow(checks) { checkupOpen = true }
                 UpdateBanner()
                 SectionCard {
                     ChildCategoryRow(Icons.Default.MyLocation, MaterialTheme.colorScheme.primary, "Suivi",
                         when {
                             !config.isValid -> "Non configuré"
-                            status.running -> "Actif · envoi toutes les ${config.intervalSeconds / 60} min"
+                            asleep -> "En sommeil"
+                            status.running -> "Actif · fréquence adaptée"
                             else -> "Arrêté"
                         }) { category = "tracking" }
-                    ChildCategoryRow(Icons.Default.Hearing, androidx.compose.ui.graphics.Color(0xFF8B5CF6), "Écoute en direct",
+                    ChildCategoryRow(Icons.Default.Hearing, AppTheme.colors.listen, "Écoute en direct",
                         when {
                             !allowListen -> "Désactivée"
                             !permissions.microphone || !permissions.overlay -> "Autorisations à donner"
                             else -> "Autorisée"
                         }) { category = "listen" }
-                    ChildCategoryRow(Icons.Default.Lock, Danger, "Sécurité", "Code PIN, mode de l'appareil") { category = "security" }
+                    ChildCategoryRow(Icons.Default.Lock, MaterialTheme.colorScheme.primary, "Sécurité", "Code PIN parent, mode de l'appareil") { category = "security" }
                     ChildCategoryRow(Icons.Default.Info, Muted, "À propos", "Version ${fr.kinwaypoint.app.BuildConfig.VERSION_NAME}") { category = "about" }
                 }
             }
@@ -338,97 +416,35 @@ fun ChildSettingsScreen(
             if (category == "tracking") {
             StatusCard(status = status, permissions = permissions)
 
-            Button(
-                onClick = {
-                    actions.scanQr { text ->
-                        val payload = SetupPayload.decode(text)
-                        when {
-                            text == null -> Unit
-                            // QR contenant un lien de configuration : on va chercher la configuration.
-                            fr.kinwaypoint.app.net.RemoteConfig.looksLikeLink(text) -> {
-                                scannedLink = text.trim()
-                                showConfigCode = true
-                            }
-                            payload == null -> Toast.makeText(context, "Ce QR code n'est pas un code KinWaypoint", Toast.LENGTH_LONG).show()
-                            else -> {
-                                serverUrl = payload.serverUrl
-                                deviceId = payload.deviceId
-                                payload.intervalSeconds?.let { interval = it.toString() }
-                                if (payload.apiUrl != null && payload.viewerToken != null) {
-                                    viewerApi = payload.apiUrl
-                                    viewerToken = payload.viewerToken
-                                }
-                                Toast.makeText(context, "Configuration lue — vérifie puis enregistre", Toast.LENGTH_LONG).show()
-                            }
-                        }
-                    }
-                },
-                modifier = Modifier.fillMaxWidth().height(56.dp),
-                shape = CircleShape,
-            ) {
-                Icon(Icons.Default.QrCodeScanner, contentDescription = null)
-                Spacer(Modifier.size(10.dp))
-                Text("Scanner le QR code de configuration")
-            }
-
-            OutlinedButton(
-                onClick = { scannedLink = null; showConfigCode = true },
-                modifier = Modifier.fillMaxWidth().height(52.dp),
-                shape = CircleShape,
-            ) {
-                Icon(Icons.Default.Link, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.size(8.dp))
-                Text("J'ai un code d'invitation")
-            }
-
             SectionCard {
-                Text("Configuration", style = MaterialTheme.typography.titleMedium)
-                OutlinedTextField(
-                    value = serverUrl,
-                    onValueChange = { serverUrl = it },
-                    label = { Text("Serveur d'envoi") },
-                    placeholder = { Text("https://track.exemple.fr") },
-                    singleLine = true,
-                    shape = MaterialTheme.shapes.small,
-                    modifier = Modifier.fillMaxWidth(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                Text(if (config.isValid) "Téléphone relié à la famille" else "Téléphone pas encore relié", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "La liaison se fait avec le QR code ou le code d'invitation d'un parent : aucune adresse ni clé à saisir.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Muted,
                 )
-                OutlinedTextField(
-                    value = deviceId,
-                    onValueChange = { deviceId = it },
-                    label = { Text("Identifiant de l'appareil") },
-                    placeholder = { Text("long et aléatoire") },
-                    singleLine = true,
-                    shape = MaterialTheme.shapes.small,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = interval,
-                    onValueChange = { interval = it.filter(Char::isDigit).take(4) },
-                    label = { Text("Intervalle normal (secondes)") },
-                    supportingText = {
-                        Text(
-                            "15 à 3600 (300 = 5 min, conseillé). Les parents peuvent régler toutes les cadences à distance " +
-                                "(Paramètres → Famille → Fréquence de suivi) : leur réglage l'emporte.",
-                        )
-                    },
-                    singleLine = true,
-                    shape = MaterialTheme.shapes.small,
-                    modifier = Modifier.fillMaxWidth(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                )
+                OutlinedButton(onClick = onRelink, modifier = Modifier.fillMaxWidth(), shape = CircleShape) {
+                    Icon(Icons.Default.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(8.dp))
+                    Text(if (config.isValid) "Relier de nouveau" else "Relier ce téléphone")
+                }
             }
 
             PermissionWarnings(permissions, actions)
 
-            Button(
+            // En sommeil, « Démarrer » ne ferait rien : on explique plutôt comment le réveiller.
+            if (asleep) {
+                InfoCard(
+                    title = "Téléphone en sommeil",
+                    detail = "Un parent l'a désactivé (Paramètres → Famille sur son téléphone). Il se réveille tout seul dès qu'il est réactivé. Le SOS marche toujours.",
+                    container = AppTheme.colors.softPrimary,
+                    icon = Icons.Default.Bedtime,
+                )
+            } else Button(
                 onClick = {
                     when {
+                        !config.isValid -> onRelink()
                         !permissions.fineLocation -> actions.requestLocation()
-                        deviceId.isBlank() || serverUrl.isBlank() ->
-                            Toast.makeText(context, "Renseigne le serveur et l'identifiant", Toast.LENGTH_SHORT).show()
-                        !serverUrl.trim().startsWith("https://") && !serverUrl.trim().startsWith("http://") ->
-                            Toast.makeText(context, "L'adresse doit commencer par https://", Toast.LENGTH_SHORT).show()
                         else -> save(enabled = true) {
                             // Redémarrage pour prendre en compte la nouvelle configuration.
                             TrackingService.stop(context)
@@ -440,7 +456,7 @@ fun ChildSettingsScreen(
                 modifier = Modifier.fillMaxWidth().height(56.dp),
                 shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(containerColor = AppTheme.colors.success, contentColor = Color.White),
-            ) { Text(if (status.running) "Enregistrer et redémarrer le suivi" else "Enregistrer et démarrer le suivi") }
+            ) { Text(if (status.running) "Redémarrer le suivi" else "Démarrer le suivi") }
 
             if (status.running || config.enabled) {
                 FilledTonalButton(
@@ -498,7 +514,7 @@ fun ChildSettingsScreen(
             SectionCard {
                 Text("Sécurité", style = MaterialTheme.typography.titleMedium)
                 OutlinedButton(onClick = onChangePin, modifier = Modifier.fillMaxWidth(), shape = CircleShape) {
-                    Text("Changer le code PIN")
+                    Text("Modifier le code PIN parent")
                 }
                 OutlinedButton(onClick = { confirmModeChange = true }, modifier = Modifier.fillMaxWidth(), shape = CircleShape) {
                     Text("Changer le mode de l'appareil")
@@ -532,32 +548,6 @@ fun ChildSettingsScreen(
             }
             }
         }
-    }
-
-    if (showConfigCode) {
-        ConfigCodeDialog(
-            actions = actions,
-            expected = fr.kinwaypoint.app.data.AppMode.CHILD,
-            initialLink = scannedLink,
-            onDismiss = { showConfigCode = false },
-            onResult = { cfg ->
-                showConfigCode = false
-                cfg.child?.let { c ->
-                    serverUrl = c.serverUrl
-                    deviceId = c.deviceId
-                    c.intervalSeconds?.let { interval = it.toString() }
-                    if (c.apiUrl != null && c.viewerToken != null) {
-                        viewerApi = c.apiUrl
-                        viewerToken = c.viewerToken
-                    }
-                }
-                Toast.makeText(
-                    context,
-                    (cfg.label?.let { "$it — " } ?: "") + "configuration reçue, vérifie puis enregistre",
-                    Toast.LENGTH_LONG,
-                ).show()
-            },
-        )
     }
 
     if (confirmModeChange) {
@@ -636,6 +626,12 @@ fun SosHoldButton(onTrigger: () -> Unit) {
                     .shadow(16.dp, CircleShape, ambientColor = colors.danger, spotColor = colors.danger)
                     .clip(CircleShape)
                     .background(Brush.linearGradient(colors.sosGradient))
+                    // Lecteur d'écran (TalkBack) : un appui long déclenche l'alerte, avec une description claire.
+                    .semantics {
+                        role = androidx.compose.ui.semantics.Role.Button
+                        contentDescription = "Bouton SOS. Appui long pour prévenir ta famille avec ta position."
+                        onLongClick(label = "Envoyer une alerte SOS") { trigger(); true }
+                    }
                     .pointerInput(Unit) {
                         detectTapGestures(
                             onPress = {
@@ -697,7 +693,9 @@ private fun SosFeedback(status: TrackingStatusState) {
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun StatusCard(status: TrackingStatusState, permissions: PermissionSnapshot) {
+    val asleep = rememberAsleep()
     val (icon, title) = when {
+        asleep -> Icons.Default.Bedtime to "En sommeil"
         !status.running -> Icons.Default.PauseCircle to "Suivi arrêté"
         status.lastOk == false -> Icons.Default.CloudOff to "En attente de réseau"
         status.lastSentAt == null -> Icons.Default.MyLocation to "Recherche d'une position…"
@@ -705,8 +703,9 @@ fun StatusCard(status: TrackingStatusState, permissions: PermissionSnapshot) {
         else -> Icons.Default.CheckCircle to "Suivi actif"
     }
     val gradient = when {
+        asleep -> listOf(Color(0xFF3B3F73), Color(0xFF6366F1))
         !status.running -> listOf(Color(0xFF6B6F86), Color(0xFF8A8EA6))
-        status.lastOk == false -> listOf(Color(0xFFF59F00), Color(0xFFFF7A59))
+        status.lastOk == false -> AppTheme.colors.warningGradient
         else -> AppTheme.colors.heroGradient
     }
 
@@ -726,11 +725,20 @@ fun StatusCard(status: TrackingStatusState, permissions: PermissionSnapshot) {
             ) { Icon(icon, contentDescription = null, tint = Color.White) }
             Column {
                 Text(title, color = Color.White, style = MaterialTheme.typography.titleLarge)
-                status.lastSentAt?.let {
+                if (!asleep) status.lastSentAt?.let {
                     Text("Dernier envoi à ${formatTime(it)}", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
+        if (asleep) {
+            // Transparence : on dit clairement pourquoi rien ne part, et que le SOS reste possible.
+            Text(
+                "Un parent a désactivé ce téléphone : il n'envoie plus rien (ni position, ni pas, ni alertes). " +
+                    "Le bouton SOS marche toujours.",
+                color = Color.White,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        } else {
         androidx.compose.foundation.layout.FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -743,16 +751,17 @@ fun StatusCard(status: TrackingStatusState, permissions: PermissionSnapshot) {
             if (status.running && status.boosting) HeroChip(Icons.Default.MyLocation, "suivi rapproché")
         }
         if (status.queued > 0) {
-            Text("${status.queued} position(s) gardée(s) en attendant le réseau", color = Color.White, style = MaterialTheme.typography.bodySmall)
+            Text(if (status.queued == 1) "1 position gardée en attendant le réseau" else "${status.queued} positions gardées en attendant le réseau", color = Color.White, style = MaterialTheme.typography.bodySmall)
         }
         if (status.lastOk == false && status.lastError != null) {
-            Text("Dernière erreur : ${status.lastError}", color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.bodySmall)
+            Text("${status.lastError}", color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.bodySmall)
         }
         if (!permissions.notifications) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(Icons.Default.NotificationsOff, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
                 Text("Notifications désactivées : le suivi peut être interrompu.", color = Color.White, style = MaterialTheme.typography.bodySmall)
             }
+        }
         }
     }
 }
@@ -858,14 +867,17 @@ private fun ChildParentsMap(
     var places by remember { mutableStateOf<List<fr.kinwaypoint.app.net.Place>>(emptyList()) }
     var error by remember { mutableStateOf<String?>(null) }
 
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(api) {
         // Sans accès « Ma famille » (ancien QR code), la carte montre seulement « Moi ».
         if (!config.canSeeParents) return@LaunchedEffect
         while (true) {
+            // Rien à recharger tant que l'appli est en arrière-plan.
+            lifecycle.currentStateFlow.first { it.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) }
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 runCatching { api.members(config.viewerToken) }
             }.onSuccess { parents = it; error = null }
-                .onFailure { error = it.message ?: "Serveur injoignable" }
+                .onFailure { error = friendlyError(it, "Serveur injoignable") }
             // Lieux (maison, école…) partagés par les parents ; absents si non partagés.
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 runCatching { api.places(config.viewerToken) }
@@ -885,13 +897,13 @@ private fun ChildParentsMap(
             onBack = onBack,
             title = "Ma famille",
             places = places,
-            // Son propre appareil apparaît comme « Moi ».
+            // Son propre appareil apparaît comme « Moi » (toujours, pour se situer).
             ownDeviceId = parents.firstOrNull { it.uniqueId == config.deviceId }?.id ?: 0L,
         )
         val message = when {
             !config.canSeeParents -> "Tu te vois sur la carte. Pour voir ta famille, un parent doit rescanner ton QR code."
             error != null -> error
-            parents.none { it.position != null && it.uniqueId != config.deviceId } -> "Personne d'autre ne partage sa position pour le moment."
+            parents.none { it.position != null && it.uniqueId != config.deviceId && !it.hidden } -> "Personne d'autre ne partage sa position pour le moment."
             else -> null
         }
         // En haut, sous la barre : la carte (et « Moi ») reste visible.
@@ -919,3 +931,40 @@ private fun ChildCategoryRow(icon: ImageVector, tint: Color, title: String, summ
         Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Muted)
     }
 }
+
+
+/**
+ * Bandeau bien visible quand l'interrupteur « Localisation » du téléphone est
+ * éteint : plus aucune position ne part. « Activer » ouvre le réglage Android.
+ */
+@Composable
+fun LocationOffBanner(actions: PlatformActions, who: String = "ta position") {
+    SectionCard(container = SoftRed) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            IconBadge(Icons.Default.LocationOff, Danger, size = 44.dp)
+            Column(Modifier.weight(1f)) {
+                Text("Localisation désactivée", style = MaterialTheme.typography.titleMedium, color = Danger)
+                Text(
+                    "La localisation du téléphone est éteinte : $who n'est plus envoyée à la famille.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = AppTheme.colors.onSoftWarning.copy(alpha = 0.85f),
+                )
+            }
+        }
+        Button(
+            onClick = actions.openLocationSettings,
+            modifier = Modifier.fillMaxWidth().height(48.dp),
+            shape = CircleShape,
+            colors = ButtonDefaults.buttonColors(containerColor = Danger, contentColor = Color.White),
+        ) {
+            Icon(Icons.Default.MyLocation, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.size(8.dp))
+            Text("Activer la localisation", fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+        }
+    }
+}
+
+/** Téléphone mis en sommeil par un parent (membre désactivé), suivi en direct. */
+@Composable
+internal fun rememberAsleep(): Boolean =
+    fr.kinwaypoint.app.service.Sleep.flow(LocalContext.current).collectAsState().value == true

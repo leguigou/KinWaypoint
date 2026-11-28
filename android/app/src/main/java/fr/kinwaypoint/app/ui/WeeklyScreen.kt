@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package fr.kinwaypoint.app.ui
 
 import android.graphics.Bitmap
@@ -101,7 +103,7 @@ fun WeeklyScreen(
         val from = days.first().atStartOfDay(zone).toInstant().toEpochMilli()
         withContext(Dispatchers.IO) {
             runCatching { summarize(api.positions(token, id, from, System.currentTimeMillis()), days, places, zone) }
-        }.onSuccess { summaries = it; error = null }.onFailure { error = it.message ?: "Bilan indisponible" }
+        }.onSuccess { summaries = it; error = null }.onFailure { error = friendlyError(it, "Bilan indisponible") }
     }
 
     Scaffold(containerColor = MaterialTheme.colorScheme.background) { padding ->
@@ -114,8 +116,8 @@ fun WeeklyScreen(
                     Text("${days.first().format(fmt)} – ${days.last().format(fmt)}", style = MaterialTheme.typography.bodySmall, color = Muted)
                 }
             }
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+            androidx.compose.foundation.layout.FlowRow(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 members.forEach { m ->
@@ -132,6 +134,12 @@ fun WeeklyScreen(
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 when {
                     error != null -> InfoCard("Bilan indisponible", error!!, SoftOrange)
+                    // Personne à afficher (tous désactivés…) : un message, pas un chargement sans fin.
+                    members.isEmpty() -> InfoCard(
+                        "Aucun membre affiché",
+                        "Ajoute un enfant ou réactive un membre dans Paramètres → Famille pour voir son bilan.",
+                        SoftGreen,
+                    )
                     data == null || member == null -> Box(Modifier.fillMaxWidth().height(200.dp), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator()
                     }
@@ -168,7 +176,7 @@ fun WeeklyScreen(
                                 .filterValues { it >= 5 * 60_000L }
                                 .entries.sortedByDescending { it.value }
                             if (totals.isEmpty()) {
-                                Text("Aucun passage dans vos lieux cette semaine.", style = MaterialTheme.typography.bodySmall, color = Muted)
+                                Text("Aucun passage dans tes lieux cette semaine.", style = MaterialTheme.typography.bodySmall, color = Muted)
                             }
                             totals.forEach { (place, millis) ->
                                 Row(verticalAlignment = Alignment.CenterVertically) {

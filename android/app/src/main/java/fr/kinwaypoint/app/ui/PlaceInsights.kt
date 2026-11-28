@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LocationOn
@@ -269,17 +270,21 @@ fun PlaceDetailScreen(
     BackHandler(onBack = onBack)
     var days by remember { mutableIntStateOf(7) }
     var stats by remember(place.id, days) { mutableStateOf<List<PlaceVisitStats>?>(null) }
+    // Panne réseau : on le dit, au lieu d'afficher « 0 visite » comme si personne n'était venu.
+    var loadFailed by remember(place.id, days) { mutableStateOf(false) }
     val color = parseHex(place.color) ?: MaterialTheme.colorScheme.primary
 
     LaunchedEffect(place.id, days, members.map { it.id }) {
         val now = System.currentTimeMillis()
         val from = now - days * 24 * HOUR
+        var failed = false
         stats = withContext(Dispatchers.IO) {
             members.map { m ->
-                val points = runCatching { api.positions(token, m.id, from, now) }.getOrDefault(emptyList())
+                val points = runCatching { api.positions(token, m.id, from, now) }.getOrElse { failed = true; emptyList() }
                 placeStats(m.id, points, place, now)
             }
         }
+        loadFailed = failed
     }
 
     Column(
@@ -318,7 +323,16 @@ fun PlaceDetailScreen(
             }
 
             val current = stats
-            if (current == null) {
+            if (loadFailed) {
+                item {
+                    InfoCard(
+                        "Données indisponibles",
+                        "Le serveur ne répond pas pour le moment : les visites ne peuvent pas être calculées. Réessaie un peu plus tard.",
+                        SoftOrange,
+                        icon = Icons.Default.CloudOff,
+                    )
+                }
+            } else if (current == null) {
                 item {
                     Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 }
@@ -353,7 +367,7 @@ fun PlaceDetailScreen(
                                     when {
                                         s.insideNow -> "Ici en ce moment"
                                         s.lastSeen != null -> "Dernier passage ${relativeTime(s.lastSeen)} · ${formatDateTime(s.lastSeen)}"
-                                        else -> "Pas venu sur la période"
+                                        else -> "Aucun passage sur la période"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = if (s.insideNow) AppTheme.colors.success else Muted,
@@ -382,11 +396,13 @@ fun PlaceDetailScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedButton(onClick = onShowOnMap, shape = CircleShape, modifier = Modifier.weight(1f).height(48.dp)) {
                         Icon(Icons.Default.LocationOn, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Text("  Sur la carte")
+                        Spacer(Modifier.size(8.dp))
+                        Text("Sur la carte")
                     }
                     Button(onClick = onEdit, shape = CircleShape, modifier = Modifier.weight(1f).height(48.dp)) {
                         Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Text("  Modifier")
+                        Spacer(Modifier.size(8.dp))
+                        Text("Modifier")
                     }
                 }
             }

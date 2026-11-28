@@ -56,8 +56,15 @@ Dans les réglages (cadenas + PIN) → **Écoute en direct** :
 ## Sécurité
 
 - Seul le téléphone du parent peut créer une salle ; l'enfant ne fait que la rejoindre.
-- Secret de 128 bits par écoute, comparé en temps constant ; 20 salles et
-  3 auditeurs par salle au maximum.
+- Deux secrets de 128 bits par écoute, comparés en temps constant : celui de
+  l'auditeur ne quitte jamais le téléphone du parent ; seul celui du micro
+  (`pub`) passe par Traccar (attribut `kwListen`, lisible avec l'accès famille
+  des enfants). Il permet de diffuser, jamais d'écouter.
+- **Un seul auditeur par salle** : personne ne peut écouter en plus, discrètement.
+- 20 salles au maximum, 3 par adresse IP (dernière entrée de `X-Forwarded-For`).
+- `kwListen` est effacé de l'appareil à la fin de l'écoute.
+- Compatibilité : un parent avec une ancienne appli (sans `pub=`) utilise le
+  même secret pour les deux rôles.
 - Le relais ne journalise que les 6 premiers caractères des salles.
 
 ## Cadre légal (rappel, pas un avis juridique)

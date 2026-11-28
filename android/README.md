@@ -9,7 +9,7 @@ est créé à ce moment-là. Présentation générale et installation du serveur
 
 | Mode | Sans PIN | Avec PIN (ou empreinte en mode parent) |
 |---|---|---|
-| Enfant | État du suivi, pas du jour, SOS, « je suis bien arrivé·e », carte de la famille | Réglages : serveur, identifiant, intervalle, écoute en direct, arrêt du suivi, changement de mode ou de PIN |
+| Enfant | État du suivi, pas du jour, SOS, « je suis bien arrivé·e », carte de la famille | Liaison (QR ou code d'invitation), écoute en direct, arrêt du suivi, changement de mode ou de PIN |
 | Parent | Rien (écran de saisie) | Tout l'espace parent |
 
 - Le PIN n'est jamais stocké en clair (empreinte PBKDF2 salée).
@@ -31,24 +31,37 @@ est créé à ce moment-là. Présentation générale et installation du serveur
 |---|---|
 | `service/TrackingService.kt` | Service au premier plan (`location`) : une position par intervalle, fréquence adaptative, podomètre, SOS, commandes du serveur (sonner, écouter) |
 | `service/ListenService.kt`, `ListenActivity.kt` | Écoute en direct, côté enfant (service `microphone` + écran visible) |
-| `service/RingAlarm.kt` | « Faire sonner » (canal alarme, même en silencieux ou « Ne pas déranger » avec l'autorisation ; arrêt par une touche de volume) |
+| `service/RingAlarm.kt` | « Faire sonner » (canal alarme, même en silencieux ou « Ne pas déranger » avec l'autorisation ; arrêt par une touche de volume ou à distance, `kwRingStop`) |
 | `service/RemoteActions.kt` | Lit les demandes du parent posées sur l'appareil Traccar : sonner, écouter, fréquence de suivi |
-| `data/FixQueue.kt` | File SQLite : sans réseau, les positions attendent (≤ 5000, ≤ 30 j) ; les SOS passent en premier |
+| `data/FixQueue.kt` | File SQLite : sans réseau, les positions attendent (≤ 20 000, ≤ 30 j) ; les SOS passent en premier |
+| `service/TrackingWatchdog.kt` | Chien de garde (WorkManager, 15 min, et 30 s après un arrêt) : relance le suivi s'il est activé mais arrêté |
 | `data/Settings.kt` | Réglages (DataStore) |
 | `net/TrackerClient.kt` | Envoi des positions (protocole OsmAnd) |
 | `net/TraccarApi.kt` | API Traccar : membres, positions, lieux, calendriers, alertes, commandes, proximité |
 | `net/AudioRelay.kt` | Relais audio de l'écoute en direct |
 | `motion/` | Vitesse, activité (marche / voiture), podomètre, heure d'arrivée estimée |
 | `push/PushService.kt` | Réception Firebase (alertes, réveil pour « localiser » / « sonner ») |
+| `ui/ChildOnboarding.kt` | Liaison d'un téléphone enfant (QR ou code), puis autorisations une par une |
 | `ui/` | Écrans Compose : carte, historique, lieux, réglages, bilan, mises à jour |
 
 ## Suivi (mode enfant, et parent qui partage sa position)
 
-- **Cadence** (réglable à distance par un parent, attributs `kwInt*`) :
-  - 5 min en temps normal ;
-  - 15 s dès qu'un déplacement est détecté (pas réguliers, ou déplacement net
-    entre deux points), pendant 5 min ;
-  - 10 min à l'arrêt, GPS coupé.
+- **Cadence** (bornes réglables à distance par un parent, attributs `kwInt*`) :
+  - à pied et en temps normal : cadence normale (5 min au plus à pied) ;
+  - juste après un départ : 2 min de mesures rapprochées (15 s) pour mesurer la
+    vitesse ;
+  - en voiture (> 15 km/h, 3 min de tolérance aux feux) : cadence « en
+    déplacement », 1 min au plus ;
+  - branché : 10 s en voiture, 1 min à pied, 2 min sinon, moitié à l'arrêt ;
+  - économie (Wi-Fi d'une box, ou batterie sous le seuil des parents ; jamais
+    branché) : réseau seul, 15 min (2 min en voiture, 30 min à l'arrêt),
+    accéléromètre coupé, pas ignorés sur le Wi-Fi ;
+  - 10 min à l'arrêt, GPS coupé ;
+  - hors arrêt, la position réseau (Wi-Fi, antennes) est relevée chaque minute
+    pour repérer un départ en voiture sans attendre le GPS.
+- **Position grossière** (GPS coupé, intérieur) : si elle reste compatible
+  avec la dernière position précise, celle-ci est renvoyée (avec la vraie
+  précision), pour éviter les fausses sorties puis rentrées de zone.
 - **Arrêt** : aucun pas et téléphone immobile (accéléromètre, mesures groupées)
   depuis 3 min. À l'arrêt, la position envoyée reste celle du moment de l'arrêt :
   le « tremblement » du GPS ne crée ni faux trajet ni fausse alerte. Le suivi
@@ -62,6 +75,15 @@ est créé à ce moment-là. Présentation générale et installation du serveur
   attendre. L'écran affiche « en cours d'envoi », puis « reçue à HH:MM ».
 - **Redémarrage** du téléphone ou mise à jour de l'appli : le suivi reprend seul
   (`service/BootReceiver.kt`).
+- **Arrêt par Android ou par l'utilisateur** (volet « Applications actives »,
+  appli balayée sur certaines surcouches) : `TrackingWatchdog` relance le suivi
+  sous 30 s à 15 min s'il est toujours activé. La notification balayée (Android
+  14+) revient aussitôt. Pour que la relance depuis l'arrière-plan soit permise,
+  il faut « Toujours autoriser » la localisation et retirer la restriction
+  batterie. « Forcer l'arrêt » reste définitif jusqu'à la réouverture de l'appli.
+- **Hors connexion** : chaque position est d'abord écrite dans `FixQueue`, puis
+  envoyée ; en cas d'échec, nouvel essai après 30 s, 1 min, 2 min… (5 min au
+  plus) et immédiatement au retour du réseau.
 
 ## Adresse du serveur familial
 
@@ -114,17 +136,15 @@ de mots de passe). Ne jamais les committer.
 
 1. Installer l'APK (autoriser l'installation depuis cette source).
 2. Choisir **Enfant**, créer le PIN parent.
-3. Réglages (cadenas) → **Suivi** → « Scanner le QR code » affiché par l'appli parent
-   (membre → ⋮ → QR code).
-4. Accorder :
-   - la localisation **« Toujours autoriser »** ;
-   - l'activité physique ;
-   - les notifications ;
-   - l'exemption d'optimisation de la batterie.
-5. Pour l'écoute en direct, accorder aussi le micro et l'affichage par-dessus
-   les autres applications (les deux sont indispensables). Pour que « Faire
-   sonner » passe en « Ne pas déranger », accorder l'« Accès Ne pas déranger ».
-6. « Enregistrer et démarrer le suivi ».
+3. « Scanner le QR code » affiché par l'appli parent (Paramètres → Famille →
+   « Ajouter un enfant », ou membre → ⋮ → QR code), ou taper le code
+   d'invitation à 8 chiffres (il part tout seul au 8e chiffre).
+4. Suivre le bouton unique : localisation, « Toujours autoriser », activité
+   physique, notifications, batterie sans restriction. En facultatif : micro
+   et affichage par-dessus (écoute en direct), « Ne pas déranger » (sonnerie).
+   Au 2e appui sans effet (autorisation refusée définitivement), la page de
+   l'appli s'ouvre dans les réglages Android.
+5. « Terminer » : le suivi est déjà actif.
 
 Sans la localisation « toujours » et l'exemption batterie, Android coupe le
 service écran éteint : c'est la cause n°1 des « positions qui n'arrivent plus ».

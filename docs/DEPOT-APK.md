@@ -10,7 +10,8 @@ serveur déduit ses propres adresses des requêtes reçues (ou de `KW_APK_BASE_U
 et `KW_BASE_URL` s'ils sont définis).
 
 L'accès se fait par un **code** saisi dans un champ unique, à définir dans
-`KW_APK_CODE` (ne pas garder la valeur par défaut du code). Une fois validé, le serveur dépose un cookie signé
+`KW_APK_CODE` (**obligatoire** : sans lui, la page web du dépôt reste fermée ; les
+téléphones, eux, continuent de recevoir les mises à jour). Une fois validé, le serveur dépose un cookie signé
 (HMAC, 30 jours, `HttpOnly`, `Secure`) : plus rien à retaper ensuite.
 `/apk/logout` efface le cookie.
 

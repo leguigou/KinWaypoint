@@ -43,6 +43,10 @@ data class Member(
     val order: Int? = null,
     /** Cadences de suivi réglées par les parents, ou null = valeurs par défaut du téléphone. */
     val cadence: Cadence? = null,
+    /** Désactivé par un parent (attribut kwHidden) : masqué partout, son téléphone se met en sommeil (Sleep). */
+    val hidden: Boolean = false,
+    /** Économie d'énergie sévère sous ce niveau de batterie (%), 0 = jamais (attribut kwSaverBelow). */
+    val saverBelow: Int = 0,
 )
 
 /**
@@ -83,6 +87,8 @@ data class TracePoint(
     val battery: Int?,
     val steps: Int? = null,
     val activity: String? = null,
+    /** Téléphone en charge à ce moment (attribut « charge »), ou null si inconnu. */
+    val charging: Boolean? = null,
 )
 
 data class MemberPosition(
@@ -104,6 +110,10 @@ data class MemberPosition(
     val activity: String? = null,
     /** Vitesse en km/h (lissée par le téléphone si disponible, sinon GPS). */
     val kmh: Double? = null,
+    /** Téléphone en économie d'énergie (sur le Wi-Fi d'une box, ou batterie sous le seuil). */
+    val eco: Boolean = false,
+    /** Dernier déverrouillage du téléphone (ms), ou null si inconnu. */
+    val unlockAt: Long? = null,
 )
 
 /** Un lieu de la famille (zone circulaire Traccar) : maison, école… */
@@ -177,6 +187,8 @@ data class FamilyEvent(
 
 /** Alertes réglables depuis l'appli (règles de notification Traccar). */
 enum class AlertRule(val key: String, val type: String, val alarms: String? = null) {
+    /** SOS : toujours actif, créé d'office pour chaque compte parent (pas d'interrupteur). */
+    SOS("sos", "alarm", "sos"),
     NO_NEWS("noNews", "deviceUnknown"),
     LOW_BATTERY("lowBattery", "alarm", "lowBattery"),
     CHECK_IN("checkIn", "alarm", "general"),
@@ -346,6 +358,8 @@ class TraccarApi(baseUrl: String) {
                 activity = attrs?.optString("activity")?.takeIf { it.isNotBlank() }
                     ?: activityFromSpeed(p.optDouble("speed", 0.0) * 1.852),
                 kmh = attrs?.takeIf { it.has("kmh") }?.optDouble("kmh") ?: p.optDouble("speed", 0.0) * 1.852,
+                eco = attrs?.let { a -> a.optBoolean("eco", false) || a.optString("eco") == "true" } == true,
+                unlockAt = attrs?.takeIf { it.has("unlock") }?.optDouble("unlock")?.takeIf { it > 0 }?.let { (it * 1000).toLong() },
             )
     }
 
@@ -366,6 +380,8 @@ class TraccarApi(baseUrl: String) {
                 speedLimitKmh = d.optJSONObject("attributes")?.takeIf { it.has("speedLimit") }?.optDouble("speedLimit")?.let { (it * 1.852).toInt() },
                 ghost = d.optJSONObject("attributes")?.optBoolean("kwGhost", false) == true,
                 order = d.optJSONObject("attributes")?.takeIf { it.has("kwOrder") }?.optInt("kwOrder"),
+                hidden = d.optJSONObject("attributes")?.optBoolean("kwHidden", false) == true,
+                saverBelow = d.optJSONObject("attributes")?.optInt("kwSaverBelow", 0) ?: 0,
                 cadence = d.optJSONObject("attributes")?.let { a ->
                     val n = a.optInt("kwIntNormal", 0); val m = a.optInt("kwIntMoving", 0); val s = a.optInt("kwIntStill", 0)
                     if (n > 0 && m > 0 && s > 0) Cadence(n, m, s) else null
@@ -571,13 +587,11 @@ class TraccarApi(baseUrl: String) {
             }
             .forEach { parent ->
                 val userId = parent.getLong("id")
-                fun link(key: String, id: Long) {
-                    val body = JSONObject().put("userId", userId).put(key, id).toString()
-                        .toRequestBody("application/json".toMediaType())
-                    runCatching { authorized(token, Request.Builder().url(url("api/permissions")).post(body)).close() }
-                }
-                deviceIds.forEach { link("deviceId", it) }
-                placeIds.forEach { link("geofenceId", it) }
+                // Ce que ce parent voit déjà : seuls les liens manquants partent.
+                val haveDevices = linkedIds(token, "api/devices", "userId", userId).orEmpty()
+                val havePlaces = linkedIds(token, "api/geofences", "userId", userId).orEmpty()
+                deviceIds.filter { it !in haveDevices }.forEach { permission(token, JSONObject().put("userId", userId).put("deviceId", it), add = true) }
+                placeIds.filter { it !in havePlaces }.forEach { permission(token, JSONObject().put("userId", userId).put("geofenceId", it), add = true) }
             }
     }
 
@@ -595,9 +609,27 @@ class TraccarApi(baseUrl: String) {
         }
     }
 
+    /**
+     * Seuil d'économie d'énergie commun à toute la famille (attribut kwSaverBelow
+     * de chaque appareil) : chaque téléphone le lit à son prochain envoi.
+     */
+    fun setSaverBelow(token: String, ids: List<Long>, percent: Int) {
+        ids.forEach { id ->
+            updateAttributes(token, id) { attrs -> if (percent <= 0) attrs.remove("kwSaverBelow") else attrs.put("kwSaverBelow", percent) }
+        }
+    }
+
     /** Rang d'affichage d'un membre (attribut kwOrder), partagé par toute la famille. */
     fun setOrder(token: String, id: Long, order: Int) {
         updateAttributes(token, id) { attrs -> attrs.put("kwOrder", order) }
+    }
+
+    /**
+     * Désactive (masque) un membre pour toute la famille : attribut kwHidden.
+     * Son téléphone le lit (RemoteActions) et se met en sommeil : plus rien ne part, sauf un SOS.
+     */
+    fun setHidden(token: String, id: Long, hidden: Boolean) {
+        updateAttributes(token, id) { attrs -> if (hidden) attrs.put("kwHidden", true) else attrs.remove("kwHidden") }
     }
 
     fun markAsParent(token: String, id: Long) {
@@ -609,7 +641,63 @@ class TraccarApi(baseUrl: String) {
      * lecteur. Les appareils des parents ne sont pas touchés (mode fantôme respecté).
      */
     fun shareChildrenWithEachOther(token: String, members: List<Member>) {
-        members.filter { !it.isParent }.forEach { setVisibleToChildren(token, it.id, visible = true) }
+        val viewerId = ensureChildViewer(token)
+        // Liens déjà présents lus en une requête : on n'envoie que ceux qui manquent
+        // (avant : une recherche du compte + un lien par enfant, à chaque ouverture).
+        val have = linkedIds(token, "api/devices", "userId", viewerId).orEmpty()
+        members.filter { !it.isParent && it.id !in have }.forEach {
+            permission(token, JSONObject().put("userId", viewerId).put("deviceId", it.id), add = true)
+        }
+    }
+
+    // --- Synchro économe : lire ce qui existe, n'envoyer que ce qui manque ------------
+
+    /**
+     * Ids des objets (appareils, lieux, règles) liés à un compte ou à un appareil,
+     * ex. linkedIds("api/geofences", "deviceId", 12). null si la lecture échoue :
+     * l'appelant envoie alors tout, comme avant (un lien déjà présent est sans effet).
+     */
+    private fun linkedIds(token: String, path: String, key: String, value: Long): Set<Long>? = runCatching {
+        val array = getArray(token, url(path).newBuilder().addQueryParameter(key, value.toString()).build())
+        (0 until array.length()).map { array.getJSONObject(it).getLong("id") }.toSet()
+    }.getOrNull()
+
+    /** Ajoute (POST) ou retire (DELETE) un lien ; true si l'état voulu est atteint (400 = déjà fait). */
+    private fun permission(token: String, body: JSONObject, add: Boolean): Boolean = runCatching {
+        val payload = body.toString().toRequestBody("application/json".toMediaType())
+        val request = Request.Builder().url(url("api/permissions")).let { if (add) it.post(payload) else it.delete(payload) }
+        authorized(token, request).use { it.isSuccessful || it.code == 400 }
+    }.getOrDefault(false)
+
+    /**
+     * Tous les appareils (objets complets, attributs compris) en une seule requête, pour
+     * la synchro de l'accueil : évite un GET par appareil et par réglage. Les fonctions
+     * qui reçoivent ce cache modifient l'objet en place avant leur PUT complet, pour que
+     * la suivante parte bien de la dernière version (pas d'écrasement entre elles).
+     */
+    fun devicesById(token: String): MutableMap<Long, JSONObject> {
+        val array = getArray(token, url("api/devices"))
+        return (0 until array.length()).map { array.getJSONObject(it) }.associateBy { it.getLong("id") }.toMutableMap()
+    }
+
+    /**
+     * Lieux à alertes : chaque appareil n'est rattaché qu'aux lieux qui le concernent.
+     * Une lecture par appareil (lieux déjà liés), puis seulement les liens à ajouter ou
+     * à retirer (avant : un envoi par lieu et par appareil, à chaque ouverture).
+     */
+    fun syncPlaceLinks(token: String, places: List<Place>, deviceIds: List<Long>) {
+        val alertPlaces = places.filter { it.alerts }
+        if (alertPlaces.isEmpty()) return
+        deviceIds.forEach { deviceId ->
+            val have = linkedIds(token, "api/geofences", "deviceId", deviceId)
+            alertPlaces.forEach { place ->
+                val wanted = deviceId in place.targets(deviceIds)
+                val linked = have?.contains(place.id)
+                val body = JSONObject().put("deviceId", deviceId).put("geofenceId", place.id)
+                if (wanted && linked != true) permission(token, body, add = true)
+                if (!wanted && linked != false) permission(token, body, add = false)
+            }
+        }
     }
 
     // --- Lieux (zones Traccar) --------------------------------------------------------
@@ -777,12 +865,27 @@ class TraccarApi(baseUrl: String) {
         return locateNow(token, deviceId)
     }
 
+    /**
+     * Arrête à distance une sonnerie en cours : attribut kwRingStop (horodaté),
+     * lu par le téléphone à son réveil, comme kwRing. Commande « ringStop » en
+     * secours pour un serveur sans Firebase.
+     */
+    fun stopRing(token: String, deviceId: Long): Boolean {
+        updateAttributes(token, deviceId) { attrs -> attrs.put("kwRingStop", System.currentTimeMillis()) }
+        runCatching { sendCommand(token, JSONObject().put("deviceId", deviceId).put("type", "custom").put("attributes", JSONObject().put("data", "ringStop"))) }
+        return locateNow(token, deviceId)
+    }
+
     /** Demandes en attente pour CET appareil (sonnerie, écoute), lues dans ses attributs. */
-    fun pendingActions(token: String, uniqueId: String): JSONObject? {
-        val devices = getArray(token, url("api/devices"))
+    fun pendingActions(token: String, uniqueId: String): JSONObject? = ownDevice(token, uniqueId)?.optJSONObject("attributes")
+
+    /** L'appareil de CE téléphone (nom, attributs), vu avec le jeton parent ou lecteur. */
+    fun ownDevice(token: String, uniqueId: String): JSONObject? {
+        // Filtré par le serveur : lu toutes les 3 s pendant une sonnerie, inutile de
+        // retélécharger toute la famille à chaque fois.
+        val devices = getArray(token, url("api/devices").newBuilder().addQueryParameter("uniqueId", uniqueId).build())
         return (0 until devices.length()).map { devices.getJSONObject(it) }
             .firstOrNull { it.optString("uniqueId") == uniqueId }
-            ?.optJSONObject("attributes")
     }
 
     /**
@@ -803,6 +906,11 @@ class TraccarApi(baseUrl: String) {
             )
         }
         return locateNow(token, deviceId)
+    }
+
+    /** Fin d'écoute : la demande (salle + secret du micro) est effacée de l'appareil. */
+    fun clearListen(token: String, deviceId: Long) {
+        updateAttributes(token, deviceId) { attrs -> attrs.remove("kwListen") }
     }
 
     /** Demande une position tout de suite (réveil Firebase). false si le téléphone n'est pas joignable ainsi. */
@@ -842,16 +950,69 @@ class TraccarApi(baseUrl: String) {
     }
 
     /**
+     * Membres désactivés (en sommeil) : les alertes de l'appli de ce compte, sauf le SOS,
+     * ne visent plus que les appareils affichés. Sinon « pas de nouvelles de … » partirait
+     * pour un téléphone qui dort volontairement. Traccar ne sait pas exclure un appareil
+     * d'une règle « tous les appareils » (always) : la règle passe alors en always = false
+     * avec un lien vers chaque appareil affiché ; sans membre désactivé, retour à always.
+     * Les règles créées à la main sur le serveur (sans kwRule) ne sont pas touchées.
+     */
+    fun syncAlertDevices(token: String, visibleIds: List<Long>, hiddenIds: List<Long>) {
+        // Administrateur : les règles de TOUS les parents (all=true), sinon un parent qui ouvre
+        // peu l'appli garderait des règles fausses. Compte non administrateur : ses règles.
+        val array = runCatching { getArray(token, url("api/notifications").newBuilder().addQueryParameter("all", "true").build()) }
+            .getOrElse { getArray(token, url("api/notifications")) }
+        val always = hiddenIds.isEmpty()
+        // Règles déjà liées à chaque appareil affiché (une lecture par appareil) : seuls les
+        // liens manquants partent (avant : un envoi par règle et par appareil).
+        val linkedRules = if (always) emptyMap() else visibleIds.associateWith { linkedIds(token, "api/notifications", "deviceId", it) }
+        for (i in 0 until array.length()) {
+            val rule = array.getJSONObject(i)
+            val key = rule.optJSONObject("attributes")?.optString("kwRule").orEmpty()
+            if (key.isBlank() || key == AlertRule.SOS.key) continue
+            val id = rule.getLong("id")
+            fun permission(deviceId: Long) = JSONObject().put("deviceId", deviceId).put("notificationId", id)
+                .toString().toRequestBody("application/json".toMediaType())
+            if (!always) {
+                // Liens d'abord, et vérifiés : si un seul échoue, la règle reste « tous les
+                // appareils » (un « pas de nouvelles » de trop vaut mieux qu'aucune alerte).
+                val linked = visibleIds.all { d ->
+                    linkedRules[d]?.contains(id) == true || runCatching {
+                        authorized(token, Request.Builder().url(url("api/permissions")).post(permission(d))).use { r ->
+                            // 400 : lien déjà présent.
+                            r.isSuccessful || r.code == 400
+                        }
+                    }.getOrDefault(false)
+                }
+                if (!linked) continue
+                hiddenIds.forEach { d -> runCatching { authorized(token, Request.Builder().url(url("api/permissions")).delete(permission(d))).close() } }
+            }
+            if (rule.optBoolean("always") != always) {
+                // PUT complet (Traccar refuse les mises à jour partielles).
+                rule.put("always", always)
+                putObject(token, url("api/notifications/$id"), rule.toString())
+            }
+        }
+    }
+
+    /**
      * Alerte de proximité calculée par Traccar : chaque enfant est lié au téléphone
      * du parent, avec une distance d'entrée (attribut proximityEnterDistance).
      * Quand une position de l'enfant passe de « plus loin » à « plus près » que
      * cette distance, Traccar crée un événement proximityEnter → notification
      * Firebase, même appli fermée. meters = 0 : désactivé.
      */
-    fun setProximity(token: String, childIds: List<Long>, parentDeviceId: Long, meters: Int) {
+    fun setProximity(token: String, childIds: List<Long>, parentDeviceId: Long, meters: Int, cache: MutableMap<Long, JSONObject>? = null) {
         childIds.forEach { child ->
-            updateAttributes(token, child) { attrs ->
-                if (meters > 0) attrs.put("proximityEnterDistance", meters.toDouble()) else attrs.remove("proximityEnterDistance")
+            val device = cache?.get(child) ?: getObject(token, url("api/devices/$child"))
+            val attrs = device.optJSONObject("attributes") ?: JSONObject()
+            val current = if (attrs.has("proximityEnterDistance")) attrs.optDouble("proximityEnterDistance") else null
+            val wanted = meters.takeIf { it > 0 }?.toDouble()
+            // Distance déjà la bonne : pas de réécriture complète de l'appareil.
+            if (current != wanted) {
+                if (wanted != null) attrs.put("proximityEnterDistance", wanted) else attrs.remove("proximityEnterDistance")
+                device.put("attributes", attrs)
+                putObject(token, url("api/devices/$child"), device.toString())
             }
             if (meters > 0) {
                 val body = JSONObject().put("deviceId", child).put("linkedDeviceId", parentDeviceId).toString()
@@ -882,6 +1043,70 @@ class TraccarApi(baseUrl: String) {
         putObject(token, url("api/users/$userId"), user.toString())
     }
 
+    // --- SMS de secours (SOS) ------------------------------------------------------
+
+    /** Compte connecté (objet utilisateur complet). */
+    private fun ownUser(token: String): JSONObject {
+        val sessionUrl = url("api/session").newBuilder().addQueryParameter("token", token).build()
+        val userId = getObject(token, sessionUrl).getLong("id")
+        return getObject(token, url("api/users/$userId"))
+    }
+
+    /** Numéro du parent connecté pour les SMS de SOS (attribut kwPhone du compte), ou "". */
+    fun ownPhone(token: String): String =
+        ownUser(token).optJSONObject("attributes")?.optString("kwPhone").orEmpty()
+
+    /** Enregistre (ou efface, "") le numéro du parent connecté. PUT complet du compte. */
+    fun setOwnPhone(token: String, phone: String) {
+        val user = ownUser(token)
+        val attributes = user.optJSONObject("attributes") ?: JSONObject()
+        if (phone.isBlank()) attributes.remove("kwPhone") else attributes.put("kwPhone", phone)
+        user.put("attributes", attributes)
+        putObject(token, url("api/users/${user.getLong("id")}"), user.toString())
+    }
+
+    /**
+     * Inscrit le numéro du parent connecté sur chaque téléphone d'enfant
+     * (attribut kwSosPhones : {"idCompte": "numéro"}), où l'appli enfant le
+     * lit et le garde pour envoyer un SMS au moment d'un SOS, même sans
+     * Internet. Chaque parent ne touche que sa propre entrée.
+     */
+    /**
+     * Renouvellement de l'accès famille des enfants : le jeton lecteur (valable un an,
+     * renouvelé par l'appli d'un parent administrateur 60 jours avant la fin) est posé
+     * dans l'attribut kwViewer de chaque téléphone d'enfant, qui l'adopte à sa lecture
+     * suivante (RemoteActions), tant que l'ancien marche encore. C'est le même jeton que
+     * celui déjà présent sur chaque téléphone d'enfant : rien de nouveau n'est exposé.
+     */
+    fun shareViewerToken(token: String, childIds: List<Long>, viewerToken: String, cache: MutableMap<Long, JSONObject>? = null) {
+        childIds.forEach { id ->
+            val device = cache?.get(id) ?: getObject(token, url("api/devices/$id"))
+            val attrs = device.optJSONObject("attributes") ?: JSONObject()
+            // Déjà à jour : pas de réécriture (PUT complet) à chaque ouverture de l'accueil.
+            if (attrs.optString("kwViewer") == viewerToken) return@forEach
+            attrs.put("kwViewer", viewerToken)
+            device.put("attributes", attrs)
+            putObject(token, url("api/devices/$id"), device.toString())
+        }
+    }
+
+    fun shareSosPhone(token: String, childIds: List<Long>, cache: MutableMap<Long, JSONObject>? = null) {
+        val user = ownUser(token)
+        val userId = user.getLong("id").toString()
+        val phone = user.optJSONObject("attributes")?.optString("kwPhone").orEmpty()
+        childIds.forEach { child ->
+            val device = cache?.get(child) ?: runCatching { getObject(token, url("api/devices/$child")) }.getOrNull() ?: return@forEach
+            val attrs = device.optJSONObject("attributes") ?: JSONObject()
+            val map = runCatching { JSONObject(attrs.optString("kwSosPhones")) }.getOrDefault(JSONObject())
+            val wanted = phone.takeIf { it.isNotBlank() }
+            if (map.optString(userId).ifBlank { null } == wanted) return@forEach // déjà à jour
+            if (wanted == null) map.remove(userId) else map.put(userId, wanted)
+            if (map.length() == 0) attrs.remove("kwSosPhones") else attrs.put("kwSosPhones", map.toString())
+            device.put("attributes", attrs)
+            putObject(token, url("api/devices/$child"), device.toString())
+        }
+    }
+
     /** Limite de vitesse d'un appareil (km/h) : au-delà, Traccar génère « excès de vitesse ». */
     fun setSpeedLimit(token: String, id: Long, kmh: Int?) {
         updateAttributes(token, id) { attrs ->
@@ -892,10 +1117,9 @@ class TraccarApi(baseUrl: String) {
     /** Les lieux sont visibles des enfants (carte en lecture seule). */
     fun sharePlacesWithChildren(token: String, placeIds: List<Long>) {
         val viewerId = runCatching { ensureChildViewer(token) }.getOrNull() ?: return
-        placeIds.forEach { placeId ->
-            val body = JSONObject().put("userId", viewerId).put("geofenceId", placeId).toString()
-                .toRequestBody("application/json".toMediaType())
-            runCatching { authorized(token, Request.Builder().url(url("api/permissions")).post(body)).close() }
+        val have = linkedIds(token, "api/geofences", "userId", viewerId).orEmpty()
+        placeIds.filter { it !in have }.forEach { placeId ->
+            permission(token, JSONObject().put("userId", viewerId).put("geofenceId", placeId), add = true)
         }
     }
 
@@ -924,6 +1148,7 @@ class TraccarApi(baseUrl: String) {
                 battery = attrs?.takeIf { it.has("batteryLevel") }?.optDouble("batteryLevel")?.toInt(),
                 steps = attrs?.takeIf { it.has("steps") }?.optDouble("steps")?.toInt(),
                 activity = attrs?.optString("activity")?.takeIf { it.isNotBlank() },
+                charging = attrs?.takeIf { it.has("charge") }?.optBoolean("charge"),
             )
         }.filter { it.time > 0 }.sortedBy { it.time }
     }

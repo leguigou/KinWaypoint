@@ -45,6 +45,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.Eco
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import kotlinx.coroutines.flow.first
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.filled.BatteryAlert
 import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
@@ -160,7 +168,7 @@ fun ParentLoginScreen(
                 repository.saveParent(
                     current.copy(apiUrl = normalized, trackUrl = server.trackUrl.ifBlank { guessTrackUrl(normalized) }, email = email.trim(), token = token),
                 )
-            }.onFailure { error = it.message ?: "Connexion impossible" }
+            }.onFailure { error = friendlyError(it, "Connexion impossible") }
             busy = false
         }
     }
@@ -175,7 +183,7 @@ fun ParentLoginScreen(
             Text("Espace parent", style = MaterialTheme.typography.headlineMedium)
             Text(
                 "Connecte-toi avec ton compte familial. Le mot de passe n'est pas conservé : " +
-                    "le téléphone garde seulement un jeton d'accès valable un an.",
+                    "le téléphone reste connecté pendant un an.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = Muted,
             )
@@ -333,6 +341,8 @@ fun ParentHomeScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(true) }
     var refreshedAt by remember { mutableLongStateOf(0L) }
+    // Notifications arrivées depuis la dernière ouverture de la cloche (pastille).
+    var unseenEvents by remember { mutableStateOf(0) }
     var refreshTick by remember { mutableIntStateOf(0) }
     var settingsOpen by remember { mutableStateOf(false) }
     var placesOpen by remember { mutableStateOf(false) }
@@ -364,6 +374,10 @@ fun ParentHomeScreen(
     var mapFocus by remember { mutableStateOf<Long?>(null) }
     var renaming by remember { mutableStateOf<Member?>(null) }
     var listeningTo by remember { mutableStateOf<Member?>(null) }
+    // Fenêtre « Faire sonner » (lancer puis arrêter la sonnerie à distance).
+    var ringFor by remember { mutableStateOf<Member?>(null) }
+    // Fenêtre « Batterie » (courbe de charge / décharge par jour).
+    var batteryFor by remember { mutableStateOf<Member?>(null) }
     var deleting by remember { mutableStateOf<Member?>(null) }
 
     fun openMap(focus: Long?) {
@@ -376,7 +390,7 @@ fun ParentHomeScreen(
         scope.launch {
             runCatching { withContext(Dispatchers.IO) { block() } }
                 .onSuccess { refreshTick++ }
-                .onFailure { error = it.message ?: "Opération impossible" }
+                .onFailure { error = friendlyError(it, "Opération impossible") }
         }
     }
 
@@ -396,12 +410,25 @@ fun ParentHomeScreen(
             alarms = recent
             error = null
             refreshedAt = System.currentTimeMillis()
+            // Pastille de la cloche : notifications depuis la dernière consultation (7 jours au plus).
+            // Premier lancement : on part de maintenant, pas de pastille sur l'historique ancien.
+            var seenAt = repository.eventsSeenAt.first()
+            if (seenAt == 0L) { seenAt = refreshedAt; repository.markEventsSeen(seenAt) }
+            val from = maxOf(seenAt + 1, refreshedAt - 7L * 24 * 3600 * 1000)
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    // Comme l'écran des notifications : rien d'un membre désactivé, sauf un SOS.
+                    val hiddenIds = members.filter { it.hidden }.map { it.id }.toSet()
+                    api.events(config.token, members.map { it.id }, from, refreshedAt + 60_000)
+                        .count { it.time > seenAt && (it.isSos || it.deviceId !in hiddenIds) }
+                }
+            }.onSuccess { unseenEvents = it }
         }.onFailure {
             if (it is AuthException) {
                 // Jeton expiré ou révoqué : retour à l'écran de connexion.
                 repository.saveParent(config.copy(token = ""))
             }
-            error = it.message ?: "Serveur injoignable"
+            error = friendlyError(it, "Serveur injoignable")
         }
         loading = false
     }
@@ -435,13 +462,19 @@ fun ParentHomeScreen(
     }
     val liveNow by rememberUpdatedState(live)
 
+    // Notification reçue pendant que l'appli est ouverte : actualisation immédiate.
+    LaunchedEffect(Unit) {
+        fr.kinwaypoint.app.push.PushService.alerts.collect { refreshTick++ }
+    }
+
     // Actualisation toutes les 30 s, uniquement quand l'écran est visible.
     LaunchedEffect(api, refreshTick) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 refresh()
-                // Connexion en direct établie : simple vérification toutes les 5 min.
-                delay(if (liveNow) 300_000L else REFRESH_MS)
+                // Connexion en direct établie : vérification chaque minute quand même
+                // (une connexion peut décrocher sans prévenir, après une mise en veille).
+                delay(if (liveNow) 60_000L else REFRESH_MS)
             }
         }
     }
@@ -461,30 +494,64 @@ fun ParentHomeScreen(
     // (une fois par ouverture, sans effet si c'est déjà fait).
     // Notifications du serveur en français et à l'heure de ce téléphone (une fois par session).
     LaunchedEffect(config.token) {
-        withContext(Dispatchers.IO) { runCatching { api.ensureUserPreferences(config.token) } }
+        withContext(Dispatchers.IO) {
+            runCatching { api.ensureUserPreferences(config.token) }
+            // Alerte SOS : règle Traccar créée d'office pour ce compte parent (chaque
+            // parent a ses propres règles). Sans elle, aucun SOS n'arrivait en notification.
+            runCatching { api.setAlertRule(config.token, fr.kinwaypoint.app.net.AlertRule.SOS, enabled = true) }
+                .onFailure { android.util.Log.w("KinWaypoint", "règle SOS non créée : ${it.message}") }
+        }
     }
 
-    LaunchedEffect(members.filter { !it.isParent }.map { it.id }, places.map { it.id }, proximityConfig, ownDeviceId) {
+    // Membres désactivés : leurs téléphones dorment, les alertes du serveur (sauf SOS) ne les visent plus.
+    // Aussi relancé quand un membre est ajouté, pour qu'il soit lié aux règles.
+    LaunchedEffect(members.map { it.id to it.hidden }) {
         if (members.isEmpty()) return@LaunchedEffect
         withContext(Dispatchers.IO) {
+            runCatching { api.syncAlertDevices(config.token, members.filter { !it.hidden }.map { it.id }, members.filter { it.hidden }.map { it.id }) }
+                .onFailure { android.util.Log.w("KinWaypoint", "alertes des membres désactivés : ${it.message}") }
+        }
+    }
+
+    // Synchro de la famille sur le serveur (liens entre comptes, appareils et lieux).
+    // Économe : elle ne repart que si la famille ou les lieux ont changé, ou au plus toutes
+    // les 6 h (rattrape un changement fait ailleurs), et n'envoie que ce qui manque.
+    val syncSignature = listOf(
+        config.token.hashCode(),
+        members.map { "${it.id}:${it.isParent}:${it.ghost}:${it.hidden}" },
+        places.map { "${it.id}:${it.alerts}:${it.childIds}" },
+        proximityConfig,
+        ownDeviceId,
+    ).toString().hashCode()
+    LaunchedEffect(syncSignature) {
+        if (members.isEmpty()) return@LaunchedEffect
+        val syncPrefs = context.getSharedPreferences("home_sync", android.content.Context.MODE_PRIVATE)
+        val fresh = System.currentTimeMillis() - syncPrefs.getLong("at", 0L) < 6 * 3600 * 1000L
+        if (syncPrefs.getInt("signature", 0) == syncSignature && fresh) return@LaunchedEffect
+        withContext(Dispatchers.IO) {
+            val children = members.filter { !it.isParent && it.id != ownDeviceId }.map { it.id }
+            // Tous les appareils en une requête, partagés par les réglages qui lisent leurs attributs.
+            val devices = runCatching { api.devicesById(config.token) }.getOrNull()
             // Alerte de proximité : un enfant ajouté après coup est lié lui aussi.
             if (proximityConfig.enabled && ownDeviceId != 0L) {
-                val children = members.filter { !it.isParent && it.id != ownDeviceId }.map { it.id }
-                runCatching { api.setProximity(config.token, children, ownDeviceId, proximityConfig.radiusMeters) }
+                runCatching { api.setProximity(config.token, children, ownDeviceId, proximityConfig.radiusMeters, devices) }
             }
             runCatching { api.shareChildrenWithEachOther(config.token, members) }
+            // Accès famille des enfants renouvelé avant expiration (sinon, au bout d'un an, plus
+            // de sonnerie, d'écoute ni de réveil après une mise en sommeil). Administrateur seulement.
+            runCatching {
+                childViewerToken(repository, config)?.let { viewer -> api.shareViewerToken(config.token, children, viewer, devices) }
+            }
+            // SMS de secours : le numéro de ce parent est inscrit sur chaque téléphone d'enfant.
+            runCatching { api.shareSosPhone(config.token, children, devices) }
             // Les autres parents voient toute la famille (appareils hors mode fantôme, et lieux).
             runCatching { api.shareFamilyWithParents(config.token, members.filter { !it.ghost }.map { it.id }, places.map { it.id }) }
-            // Chaque lieu s'applique à tous les appareils (y compris un enfant ajouté après le lieu).
-            places.filter { it.alerts }.forEach { place ->
-                // Un parent en mode fantôme n'est rattaché à aucun lieu (ses arrivées trahiraient sa position).
-                val all = members.filter { !it.ghost }.map { it.id }
-                val targets = place.targets(all)
-                runCatching { api.linkPlace(config.token, place.id, targets) }
-                if (targets.size < all.size) runCatching { api.unlinkPlace(config.token, place.id, all - targets.toSet()) }
-            }
+            // Chaque lieu à alertes rattaché aux bons appareils (un parent en mode fantôme à aucun :
+            // ses arrivées trahiraient sa position).
+            runCatching { api.syncPlaceLinks(config.token, places, members.filter { !it.ghost }.map { it.id }) }
             // Les lieux apparaissent aussi sur la carte des enfants.
             runCatching { api.sharePlacesWithChildren(config.token, places.map { it.id }) }
+            syncPrefs.edit().putInt("signature", syncSignature).putLong("at", System.currentTimeMillis()).apply()
         }
     }
 
@@ -492,6 +559,9 @@ fun ParentHomeScreen(
     // quand la carte est ouverte, toutes les 5 minutes sinon.
     LaunchedEffect(mapOpen, members.map { it.id }) {
         while (true) {
+            // Appli en arrière-plan : on attend qu'elle revienne au lieu de retélécharger
+            // toutes les journées (données et batterie pour rien).
+            lifecycle.currentStateFlow.first { it.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) }
             val zone = java.time.ZoneId.systemDefault()
             val from = java.time.LocalDate.now(zone).atStartOfDay(zone).toInstant().toEpochMilli()
             val now = System.currentTimeMillis()
@@ -505,15 +575,19 @@ fun ParentHomeScreen(
     val names = members.associate { it.id to it.name }
     val newAlarms = alarms.filter { it.id > acknowledgedAlarmId }
 
+    val sosIds = alarms.filter { it.id > acknowledgedAlarmId }.map { it.deviceId }.toSet()
+    // Membres désactivés dans Paramètres → Famille : absents de TOUS les affichages (accueil,
+    // carte, bilan, historique, lieux, bandeaux). Un SOS en cours les fait réapparaître, pour
+    // ne jamais masquer une alerte. Le suivi et les réglages d'ensemble gardent la liste complète.
+    val shownMembers = members.filter { !it.hidden || it.id in sosIds }
+
     // Alerte de proximité : un enfant redevenu proche après s'être éloigné.
     val (proximityArrivals, dismissProximity) = rememberProximityAlerts(
         config = proximityConfig,
         parent = myLocation,
-        members = members,
+        members = shownMembers,
         ownDeviceId = ownDeviceId,
     )
-
-    val sosIds = alarms.filter { it.id > acknowledgedAlarmId }.map { it.deviceId }.toSet()
 
     listeningTo?.let { child ->
         ListenScreen(api = api, token = config.token, member = child, photo = photos[child.id], onBack = { listeningTo = null })
@@ -524,7 +598,7 @@ fun ParentHomeScreen(
         WeeklyScreen(
             api = api,
             token = config.token,
-            members = members,
+            members = shownMembers,
             photos = photos,
             places = places,
             ownDeviceId = ownDeviceId,
@@ -578,7 +652,7 @@ fun ParentHomeScreen(
             places = places,
             api = api,
             token = config.token,
-            members = members,
+            members = shownMembers,
             photos = photos,
             ownDeviceId = ownDeviceId,
             initialFocus = historyFocus,
@@ -608,14 +682,16 @@ fun ParentHomeScreen(
             traces = todayTraces,
             ownDeviceId = ownDeviceId,
             onOpenHistory = { historyFocus = null; historyOpen = true },
-            members = members,
+            members = shownMembers,
             photos = photos,
             focusId = mapFocus,
             permissions = permissions,
             actions = actions,
             onBack = { mapOpen = false },
         )
-    } else Scaffold(containerColor = MaterialTheme.colorScheme.background) { padding ->
+    } else Scaffold(containerColor = Color.Transparent) { padding ->
+      // Fond lavande dégradé avec halos discrets derrière l'en-tête.
+      HomeBackdrop {
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding).padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -629,95 +705,56 @@ fun ParentHomeScreen(
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text(greeting(), style = MaterialTheme.typography.bodyMedium, color = Muted)
-                        Text("Ma famille", style = MaterialTheme.typography.headlineMedium)
+                        Text("Ma famille", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                        // Trait de pinceau sous le titre.
+                        TitleUnderline(Modifier.padding(start = 2.dp))
                     }
-                    FilledTonalIconButton(onClick = { refreshTick++ }) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Actualiser")
-                    }
-                    FilledTonalIconButton(onClick = { eventsOpen = true }) {
-                        Icon(Icons.Default.Notifications, contentDescription = "Notifications")
-                    }
-                    FilledTonalIconButton(onClick = { historyFocus = null; historyOpen = true }) {
-                        Icon(Icons.Default.History, contentDescription = "Historique")
-                    }
-                    FilledTonalIconButton(onClick = { settingsOpen = true }) {
-                        Icon(Icons.Default.Settings, contentDescription = "Paramètres")
-                    }
-                }
-            }
-
-            // Grande carte « Carte de la famille » : point d'entrée principal.
-            item {
-                val online = members.count { it.online }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .shadow(12.dp, MaterialTheme.shapes.large, ambientColor = AppTheme.colors.heroGradient.first(), spotColor = AppTheme.colors.heroGradient.first())
-                        .clip(MaterialTheme.shapes.large)
-                        .background(Brush.linearGradient(AppTheme.colors.heroGradient))
-                        .clickable { openMap(null) }
-                        .padding(20.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("Voir la carte", color = Color.White, style = MaterialTheme.typography.titleLarge)
-                        Text(
-                            when {
-                                loading -> "Chargement…"
-                                members.isEmpty() -> "Aucun membre pour l'instant"
-                                else -> "$online sur ${members.size} en ligne · actualisé à ${formatTime(refreshedAt)}"
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    RoundIconButton(Icons.Default.Refresh, "Actualiser", onClick = { refreshTick++ })
+                    // Cloche avec pastille : nombre de notifications non consultées.
+                    Box {
+                        RoundIconButton(
+                            Icons.Default.Notifications,
+                            if (unseenEvents > 0) "Notifications, $unseenEvents nouvelles" else "Notifications",
+                            onClick = {
+                                eventsOpen = true
+                                unseenEvents = 0
+                                scope.launch { repository.markEventsSeen() }
                             },
-                            color = Color.White.copy(alpha = 0.85f),
-                            style = MaterialTheme.typography.bodySmall,
                         )
-                    }
-                    Box(
-                        Modifier.size(52.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.2f)),
-                        contentAlignment = Alignment.Center,
-                    ) { Icon(Icons.Default.Map, contentDescription = null, tint = Color.White) }
-                }
-            }
-
-            item { UpdateBanner() }
-
-            // Bilan de la semaine
-            item {
-                SectionCard(modifier = Modifier.clickable { weeklyOpen = true }) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        IconBadge(Icons.Default.BarChart, MaterialTheme.colorScheme.secondary, size = 44.dp)
-                        Column(Modifier.weight(1f)) {
-                            Text("Bilan de la semaine", style = MaterialTheme.typography.titleMedium)
-                            Text("Pas, objectif, distance, temps passé à l'école…", style = MaterialTheme.typography.bodySmall, color = Muted)
-                        }
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Muted)
-                    }
-                }
-            }
-
-            items(proximityArrivals, key = { "prox-${it.memberId}" }) { arrival ->
-                val d = if (arrival.meters < 1000) "${arrival.meters} m" else formatDistance(arrival.meters.toFloat())
-                SectionCard(container = SoftGreen) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        IconBadge(Icons.Default.MyLocation, AppTheme.colors.success)
-                        Column(Modifier.weight(1f)) {
-                            Text("${arrival.name} est proche", style = MaterialTheme.typography.titleMedium)
-                            Text("À environ $d · ${formatTime(arrival.time)}", style = MaterialTheme.typography.bodySmall, color = Muted)
+                        if (unseenEvents > 0) {
+                            // Rond parfait pour un chiffre ; gélule seulement à partir de 10.
+                            val label = if (unseenEvents > 99) "99+" else unseenEvents.toString()
+                            Box(
+                                Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-3).dp)
+                                    .height(22.dp)
+                                    .then(if (label.length == 1) Modifier.width(22.dp) else Modifier.widthIn(min = 22.dp))
+                                    .clip(CircleShape).background(Danger)
+                                    .border(2.dp, MaterialTheme.colorScheme.background, CircleShape)
+                                    .padding(horizontal = if (label.length == 1) 0.dp else 6.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    label,
+                                    color = Color.White,
+                                    style = androidx.compose.ui.text.TextStyle(
+                                        fontSize = 11.sp,
+                                        lineHeight = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        // Sans la marge de police d'Android, le chiffre est bien centré dans le rond.
+                                        platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false),
+                                    ),
+                                    maxLines = 1,
+                                )
+                            }
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilledTonalButton(onClick = { openMap(arrival.memberId) }, shape = CircleShape) {
-                            Text("Voir sur la carte")
-                        }
-                        OutlinedButton(onClick = { dismissProximity(arrival.memberId) }, shape = CircleShape) {
-                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.size(6.dp))
-                            Text("J'ai vu")
-                        }
+                    RoundIconButton(Icons.Default.Settings, "Paramètres", onClick = { settingsOpen = true })
                     }
                 }
             }
 
+            // SOS en cours : tout en haut, avant tout le reste (jamais à chercher en faisant défiler).
             if (newAlarms.isNotEmpty()) {
                 items(newAlarms, key = { "alarm-${it.id}" }) { alarm ->
                     val member = members.firstOrNull { it.id == alarm.deviceId }
@@ -737,7 +774,7 @@ fun ParentHomeScreen(
                             ) { Icon(Icons.Default.Warning, contentDescription = null, tint = Color.White) }
                             Column {
                                 Text(
-                                    "SOS — ${names[alarm.deviceId] ?: "Appareil ${alarm.deviceId}"}",
+                                    "SOS — ${names[alarm.deviceId] ?: "Membre supprimé"}",
                                     color = Color.White,
                                     style = MaterialTheme.typography.titleLarge,
                                 )
@@ -745,25 +782,80 @@ fun ParentHomeScreen(
                             }
                         }
                         run {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            // Deux boutons de même largeur et même hauteur, textes courts sur une ligne.
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 member?.position?.let { p ->
                                     Button(
                                         onClick = { openMap(member.id) },
                                         shape = CircleShape,
+                                        modifier = Modifier.weight(1f).height(48.dp),
+                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
                                         colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Danger),
-                                    ) { Text("Voir sur la carte") }
+                                    ) {
+                                        Icon(Icons.Default.Map, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.size(6.dp))
+                                        Text("Voir", maxLines = 1, fontWeight = FontWeight.SemiBold)
+                                    }
                                 }
                                 OutlinedButton(
                                     onClick = { scope.launch { repository.acknowledgeAlarm(alarm.id) } },
                                     shape = CircleShape,
+                                    modifier = Modifier.weight(1f).height(48.dp),
+                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
                                     border = androidx.compose.foundation.BorderStroke(1.5.dp, Color.White),
                                     colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
                                 ) {
                                     Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.size(6.dp))
-                                    Text("J'ai vu, fermer")
+                                    Text("J'ai vu", maxLines = 1, fontWeight = FontWeight.SemiBold)
                                 }
                             }
+                        }
+                    }
+                }
+            }
+
+            // Grande carte « Voir la carte » : point d'entrée principal, avec un petit plan stylisé.
+            item {
+                // Seuls les membres affichés comptent : un membre désactivé n'est ni « en ligne »
+                // ni dans le total (sinon « 3 sur 4 » alors que 3 cartes seulement sont visibles).
+                val online = shownMembers.count { it.online }
+                MapHeroCard(
+                    status = when {
+                        loading -> "Chargement…"
+                        shownMembers.isEmpty() -> "Aucun membre affiché"
+                        else -> "$online sur ${shownMembers.size} en ligne"
+                    },
+                    subtitle = if (!loading && shownMembers.isNotEmpty()) "Actualisé à ${formatTime(refreshedAt)}" else null,
+                    online = online,
+                    total = shownMembers.size,
+                    onClick = { openMap(null) },
+                )
+            }
+
+            item { UpdateBanner() }
+
+            // Bilan de la semaine
+            item { WeeklyCard(onClick = { weeklyOpen = true }) }
+
+            items(proximityArrivals, key = { "prox-${it.memberId}" }) { arrival ->
+                val d = if (arrival.meters < 1000) "${arrival.meters} m" else formatDistance(arrival.meters.toFloat())
+                SectionCard(container = SoftGreen) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        IconBadge(Icons.Default.MyLocation, AppTheme.colors.success)
+                        Column(Modifier.weight(1f)) {
+                            Text("${arrival.name} est proche", style = MaterialTheme.typography.titleMedium)
+                            Text("À environ $d · ${formatTime(arrival.time)}", style = MaterialTheme.typography.bodySmall, color = Muted)
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilledTonalButton(onClick = { openMap(arrival.memberId) }, shape = CircleShape) {
+                            Text("Voir sur la carte")
+                        }
+                        OutlinedButton(onClick = { dismissProximity(arrival.memberId) }, shape = CircleShape) {
+                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.size(6.dp))
+                            Text("J'ai vu")
                         }
                     }
                 }
@@ -792,6 +884,11 @@ fun ParentHomeScreen(
                 }
             }
 
+            // Position partagée mais localisation du téléphone éteinte : bien visible, en haut.
+            if (tracking.enabled && !permissions.locationEnabled) {
+                item { LocationOffBanner(actions) }
+            }
+
             error?.let { message ->
                 item { InfoCard(title = "Actualisation impossible", detail = message, container = SoftOrange, icon = Icons.Default.CloudOff, tint = Warning) }
             }
@@ -811,11 +908,11 @@ fun ParentHomeScreen(
                 }
             }
 
-            if (members.isNotEmpty()) {
-                item { Text("Membres", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 4.dp)) }
+            if (shownMembers.isNotEmpty()) {
+                item { MembersHeader(shownMembers.size) }
             }
 
-            items(members, key = { it.id }) { member ->
+            items(shownMembers, key = { it.id }) { member ->
                 MemberCard(
                     member = member,
                     onShowMap = { openMap(member.id) },
@@ -823,19 +920,8 @@ fun ParentHomeScreen(
                     onShowQr = { scope.launch { qrFor = member.name to childSetupPayload(repository, config, trackUrl, member.uniqueId) } },
                     onRename = { renaming = member },
                     onShowHistory = { historyFocus = member.id; historyOpen = true },
-                    onRing = {
-                        scope.launch {
-                            val instant = withContext(Dispatchers.IO) { runCatching { api.ring(config.token, member.id) } }
-                            android.widget.Toast.makeText(
-                                trackingContext,
-                                instant.fold(
-                                    { if (it) "Le téléphone de ${member.name} va sonner dans quelques secondes." else "Il sonnera à son prochain envoi de position (10 min maximum)." },
-                                    { it.message ?: "Impossible de faire sonner" },
-                                ),
-                                android.widget.Toast.LENGTH_LONG,
-                            ).show()
-                        }
-                    },
+                    onRing = { ringFor = member },
+                    onBattery = { batteryFor = member },
                     onListen = if (!member.isParent && member.id != ownDeviceId) {
                         { listeningTo = member }
                     } else {
@@ -867,8 +953,23 @@ fun ParentHomeScreen(
                 )
             }
 
+            // Membres désactivés : discret rappel, pour ne pas les croire disparus.
+            val hiddenCount = members.size - shownMembers.size
+            if (hiddenCount > 0) {
+                item {
+                    Text(
+                        if (hiddenCount == 1) "1 membre désactivé · Paramètres → Famille" else "$hiddenCount membres désactivés · Paramètres → Famille",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Muted,
+                        modifier = Modifier.fillMaxWidth().clip(CircleShape).clickable { settingsOpen = true }.padding(vertical = 8.dp),
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    )
+                }
+            }
+
 
         }
+      }
     }
 
     if (showAddChild) {
@@ -882,6 +983,14 @@ fun ParentHomeScreen(
             },
             onDismiss = { showAddChild = false },
         )
+    }
+
+    batteryFor?.let { member ->
+        BatteryDialog(api = api, token = config.token, member = member, onDismiss = { batteryFor = null })
+    }
+
+    ringFor?.let { member ->
+        RingDialog(member = member, photo = photos[member.id], api = api, token = config.token, onDismiss = { ringFor = null })
     }
 
     qrFor?.let { (name, payload) -> SetupQrDialog(name, payload, onDismiss = { qrFor = null }, inviteToken = config.token) }
@@ -959,6 +1068,8 @@ private fun MemberCard(
     travel: TravelSplit? = null,
     onChangePhoto: () -> Unit = {},
     onRemovePhoto: (() -> Unit)? = null,
+    /** Bouton batterie : ouvre la courbe de charge / décharge. */
+    onBattery: () -> Unit = {},
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val position = member.position
@@ -968,7 +1079,7 @@ private fun MemberCard(
         // --- En-tête : avatar, prénom, état, batterie, menu -------------------------
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box {
-                Box(Modifier.clip(CircleShape).clickable(onClick = onChangePhoto)) {
+                Box(Modifier.clip(CircleShape).clickable(onClickLabel = "Changer la photo", onClick = onChangePhoto)) {
                     Avatar(member.name, size = 52.dp, photo = photo, colorHex = member.color)
                 }
                 // Bouclier en haut à droite : compte parent.
@@ -987,8 +1098,7 @@ private fun MemberCard(
                 }
                 MemberStatusLine(member.online, position?.fixTime)
             }
-            position?.battery?.let { BatteryBadge(it, position?.charging == true) }
-            IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(36.dp)) {
+            IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Default.MoreVert, contentDescription = "Actions pour ${member.name}", tint = Muted)
             }
             // Actions du membre : feuille qui monte du bas, aux couleurs de l'appli.
@@ -1048,24 +1158,31 @@ private fun MemberCard(
                 }
             }
             if (position != null) {
-                Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    // Wi-Fi : réseau connecté, activé sans réseau, ou coupé (gris = information neutre).
-                    when {
-                        position.wifi != null -> InfoChip(Icons.Default.Wifi, position.wifi, MaterialTheme.colorScheme.onSurface, Modifier.weight(1f, fill = false))
-                        position.wifiOn == true -> InfoChip(Icons.Default.Wifi, "Wi-Fi activé, non connecté", Muted)
-                        position.wifiOn == false -> InfoChip(Icons.Default.WifiOff, "Wi-Fi coupé", Muted)
+                // Wi-Fi et sonnerie à gauche, bouton batterie aligné à droite.
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        // Wi-Fi : réseau connecté, activé sans réseau, ou coupé (gris = information neutre).
+                        when {
+                            position.wifi != null -> InfoChip(Icons.Default.Wifi, position.wifi, MaterialTheme.colorScheme.onSurface)
+                            position.wifiOn == true -> InfoChip(Icons.Default.Wifi, "Wi-Fi sans réseau", Muted)
+                            position.wifiOn == false -> InfoChip(Icons.Default.WifiOff, "Wi-Fi coupé", Muted)
+                        }
+                        // Sonnerie coupée : utile avant d'appeler.
+                        when (position.ringer) {
+                            "silent" -> InfoChip(Icons.AutoMirrored.Filled.VolumeOff, "Silencieux", Warning)
+                            "vibrate" -> InfoChip(Icons.Default.Vibration, "Vibreur", Muted)
+                        }
+                        // Dernière fois que le téléphone a été déverrouillé (utilisé).
+                        position.unlockAt?.let { InfoChip(Icons.Default.LockOpen, "Déverrouillé ${relativeTime(it)}", Muted) }
                     }
-                    // Sonnerie coupée : utile avant d'appeler.
-                    when (position.ringer) {
-                        "silent" -> InfoChip(Icons.AutoMirrored.Filled.VolumeOff, "Silencieux", Warning)
-                        "vibrate" -> InfoChip(Icons.Default.Vibration, "Vibreur", Muted)
-                    }
+                    position.battery?.let { BatteryBadge(it, position.charging == true, eco = position.eco, onClick = onBattery) }
                 }
             }
         }
 
         // --- Activité du jour : pas, à pied, en voiture, objectif ------------------
-        val steps = position?.steps
+        // Après minuit, les pas d'une position d'hier repartent à 0.
+        val steps = position?.stepsToday()
         if (steps != null || travel != null) {
             Text(
                 "ACTIVITÉ DU JOUR",
@@ -1149,52 +1266,59 @@ private fun MemberCard(
 @Composable
 private fun MemberStatusLine(online: Boolean, fixTime: Long?) {
     val stateColor = if (online) Ok else Idle
-    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Box(Modifier.size(8.dp).clip(CircleShape).background(stateColor))
-            Text(
-                if (online) "En ligne" else "Hors ligne",
-                style = MaterialTheme.typography.bodySmall,
-                fontWeight = FontWeight.SemiBold,
-                color = stateColor,
-                maxLines = 1,
-            )
-        }
-        val ageColor = when {
-            fixTime == null -> Muted
-            System.currentTimeMillis() - fixTime < 15 * 60_000L -> Muted
-            else -> Color(freshnessColor(fixTime))
-        }
+    val ageColor = when {
+        fixTime == null -> Muted
+        System.currentTimeMillis() - fixTime < 15 * 60_000L -> Muted
+        else -> Color(freshnessColor(fixTime))
+    }
+    // Une seule ligne, la largeur entière de la carte : « ● Hors ligne · il y a 2 h ».
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Box(Modifier.size(8.dp).clip(CircleShape).background(stateColor))
         Text(
-            fixTime?.let { "Position " + relativeTime(it) } ?: "Aucune position",
+            androidx.compose.ui.text.buildAnnotatedString {
+                pushStyle(androidx.compose.ui.text.SpanStyle(color = stateColor, fontWeight = FontWeight.SemiBold))
+                append(if (online) "En ligne" else "Hors ligne")
+                pop()
+                pushStyle(androidx.compose.ui.text.SpanStyle(color = ageColor))
+                append(" · " + (fixTime?.let { relativeTime(it) } ?: "aucune position"))
+                pop()
+            },
             style = MaterialTheme.typography.bodySmall,
-            color = ageColor,
-            maxLines = 2,
+            maxLines = 1,
+            softWrap = false,
         )
     }
 }
 
 /** Batterie en haut à droite : rouge < 10 %, orange < 20 %, vert en charge. */
 @Composable
-private fun BatteryBadge(level: Int, charging: Boolean) {
-    val color = when {
-        charging -> Ok
-        level < 10 -> Danger
-        level < 20 -> Warning
-        else -> MaterialTheme.colorScheme.onSurface
-    }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+private fun BatteryBadge(level: Int, charging: Boolean, eco: Boolean = false, onClick: () -> Unit = {}) {
+    val color = batteryColor(level, charging)
+    // Gélule contourée de la couleur du niveau : on voit que c'est un bouton
+    // (il ouvre la courbe de charge / décharge). Feuille verte = économie d'énergie.
+    Row(
+        Modifier.clip(CircleShape)
+            .border(1.dp, color.copy(alpha = 0.45f), CircleShape)
+            .background(color.copy(alpha = 0.08f))
+            .clickable(onClickLabel = "Voir la courbe de batterie", onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
         Icon(
             when {
                 charging -> Icons.Default.BatteryChargingFull
-                level < 20 -> Icons.Default.BatteryAlert
+                level <= 15 -> Icons.Default.BatteryAlert
                 else -> Icons.Default.BatteryFull
             },
             contentDescription = if (charging) "En charge" else "Batterie",
-            tint = if (color == MaterialTheme.colorScheme.onSurface) Muted else color,
+            tint = color,
             modifier = Modifier.size(18.dp),
         )
         Text("$level %", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = color)
+        if (eco && !charging) {
+            Icon(Icons.Default.Eco, contentDescription = "Économie d'énergie", tint = EcoGreen, modifier = Modifier.size(16.dp))
+        }
     }
 }
 
@@ -1270,7 +1394,7 @@ private fun MemberActionsSheet(
     // Chaque action ferme d'abord la feuille.
     fun run(action: () -> Unit): () -> Unit = { onDismiss(); action() }
     val primary = MaterialTheme.colorScheme.primary
-    val violet = Color(0xFF8B5CF6)
+    val violet = AppTheme.colors.listen
 
     androidx.compose.material3.ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1319,9 +1443,17 @@ private fun MemberActionsSheet(
                 ActionRow(Icons.Default.QrCode, "QR code de configuration", primary, run(onShowQr))
             }
 
-            // Action irréversible, à part.
-            SectionCard(container = SoftRed) {
-                ActionRow(Icons.Default.Delete, "Supprimer ${member.name}", Danger, run(onDelete), showChevron = false)
+            // Action irréversible, à part : simple gélule contourée de rouge, discrète.
+            OutlinedButton(
+                onClick = run(onDelete),
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                shape = CircleShape,
+                border = androidx.compose.foundation.BorderStroke(1.dp, Danger.copy(alpha = 0.5f)),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = Danger),
+            ) {
+                Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.size(8.dp))
+                Text("Supprimer ${member.name}", maxLines = 1)
             }
         }
     }

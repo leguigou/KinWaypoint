@@ -30,8 +30,6 @@ import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.google.firebase.messaging.FirebaseMessaging
-import com.journeyapps.barcodescanner.ScanContract
-import com.journeyapps.barcodescanner.ScanOptions
 import org.maplibre.android.MapLibre
 import fr.kinwaypoint.app.data.SettingsRepository
 import fr.kinwaypoint.app.net.TraccarApi
@@ -67,13 +65,23 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    // Localisation « Toujours » : demande séparée (Android 11+ ouvre sa propre page de réglage).
+    private val requestBackground = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        permissionsState = snapshotPermissions()
+    }
+
+    private val requestSms = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        permissionsState = snapshotPermissions()
+    }
+
     private val requestMicrophone = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         permissionsState = snapshotPermissions()
     }
 
     private var onScanResult: ((String?) -> Unit)? = null
-    private val scanLauncher = registerForActivityResult(ScanContract()) { result ->
-        onScanResult?.invoke(result.contents)
+    // Lecture de QR code : écran maison en portrait (cadre de visée centré).
+    private val scanLauncher = registerForActivityResult(fr.kinwaypoint.app.ui.QrScanActivity.Scan()) { text ->
+        onScanResult?.invoke(text)
         onScanResult = null
     }
 
@@ -144,6 +152,26 @@ class MainActivity : FragmentActivity() {
                 imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
             },
             requestMicrophone = { requestMicrophone.launch(Manifest.permission.RECORD_AUDIO) },
+            requestSms = { requestSms.launch(Manifest.permission.SEND_SMS) },
+            openLocationSettings = {
+                runCatching { startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
+                    .onFailure { openAppSettings() }
+            },
+            requestBackgroundLocation = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    runCatching { requestBackground.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION) }
+                        .onFailure { openAppSettings() }
+                } else {
+                    openAppSettings()
+                }
+            },
+            // Page « Notifications » de l'appli : marche même après deux refus (où Android
+            // n'affiche plus la demande d'autorisation).
+            openNotificationSettings = {
+                runCatching {
+                    startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+                }.onFailure { openAppSettings() }
+            },
             openDndSettings = {
                 runCatching { startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) }
                     .onFailure { openAppSettings() }
@@ -179,9 +207,30 @@ class MainActivity : FragmentActivity() {
         stoppedAt = 0L
     }
 
+    // Localisation allumée / éteinte pendant que l'appli est ouverte (volet rapide) :
+    // le bandeau de l'accueil et le check-up suivent aussitôt.
+    private val locationToggle = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            permissionsState = snapshotPermissions()
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         permissionsState = snapshotPermissions()
+        runCatching {
+            ContextCompat.registerReceiver(
+                this,
+                locationToggle,
+                android.content.IntentFilter(android.location.LocationManager.PROVIDERS_CHANGED_ACTION),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+        }
+    }
+
+    override fun onPause() {
+        runCatching { unregisterReceiver(locationToggle) }
+        super.onPause()
     }
 
     override fun onStop() {
@@ -222,6 +271,12 @@ class MainActivity : FragmentActivity() {
             microphone = granted(Manifest.permission.RECORD_AUDIO),
             overlay = Settings.canDrawOverlays(this),
             dndAccess = getSystemService(android.app.NotificationManager::class.java).isNotificationPolicyAccessGranted,
+            sms = !fr.kinwaypoint.app.service.SosSms.hasTelephony(this) || granted(Manifest.permission.SEND_SMS),
+            locationEnabled = runCatching {
+                androidx.core.location.LocationManagerCompat.isLocationEnabled(
+                    getSystemService(Context.LOCATION_SERVICE) as android.location.LocationManager,
+                )
+            }.getOrDefault(true),
         )
     }
 
@@ -270,12 +325,7 @@ class MainActivity : FragmentActivity() {
 
     private fun scanQr(callback: (String?) -> Unit) {
         onScanResult = callback
-        val options = ScanOptions()
-            .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-            .setPrompt("Vise le QR code affiché sur le téléphone du parent")
-            .setBeepEnabled(false)
-            .setOrientationLocked(false)
-        scanLauncher.launch(options)
+        scanLauncher.launch("Place le QR code affiché par le parent dans le cadre")
     }
 
     /** Ouvre la position dans l'appli de cartes installée (Google Maps, OsmAnd, Organic Maps…). */

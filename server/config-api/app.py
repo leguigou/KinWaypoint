@@ -40,13 +40,19 @@ PORT = int(os.environ.get("KW_PORT", "8080"))
 # requête reçue (en-têtes du reverse proxy). Aucun domaine réel dans le code.
 BASE_URL = os.environ.get("KW_BASE_URL", "").rstrip("/")
 ADMIN_TOKEN = os.environ.get("KW_ADMIN_TOKEN", "")
+# Clé de signature du cookie du dépôt : jamais vide (sinon n'importe qui pouvait fabriquer
+# un cookie valide). Sans KW_ADMIN_TOKEN, clé aléatoire : il faut se reconnecter après un
+# redémarrage du service, c'est tout.
+COOKIE_KEY = (ADMIN_TOKEN or secrets.token_hex(32)).encode()
 DEFAULT_TTL_HOURS = int(os.environ.get("KW_TTL_HOURS", "48"))
 STORE = os.path.join(DATA_DIR, "codes.json")
 
 APK_DIR = os.path.join(DATA_DIR, "apk")
 APK_INDEX = os.path.join(DATA_DIR, "apk.json")
 APK_BASE_URL = os.environ.get("KW_APK_BASE_URL", "").rstrip("/")
-APK_CODE = os.environ.get("KW_APK_CODE", "")
+# Fail-closed (main) : sans KW_APK_CODE, la page web du dépôt reste fermée. Les
+# téléphones ne sont pas concernés (latest.json et les APK restent publics).
+APK_CODE = os.environ.get("KW_APK_CODE", "").strip()
 # Adresses du serveur Traccar, données à l'appli pour qu'on n'ait plus qu'un
 # e-mail et un mot de passe à saisir (route publique /apk/server.json).
 TRACCAR_API_URL = os.environ.get("KW_TRACCAR_API_URL", "").rstrip("/")
@@ -127,6 +133,8 @@ def record_failure(ip):
     _global_failures.append(time.time())
 
 
+
+
 def load_invites():
     try:
         with open(INVITES, encoding="utf-8") as f:
@@ -196,7 +204,30 @@ def load():
         return {}
 
 
+def scrub(data):
+    """Codes de configuration : rien de secret ne reste sur le disque après usage.
+
+    Le contenu (dont l'identifiant d'appareil, secret d'envoi des positions) est effacé
+    dès la fin de la fenêtre de relecture tolérée ou à l'expiration ; l'entrée vide
+    reste quelques jours pour répondre « déjà utilisé » / « expiré », puis disparaît.
+    """
+    limit = now()
+    kept = {}
+    for token, entry in data.items():
+        used_at = parse_iso(entry.get("usedAt"))
+        done = expired(entry) or (entry.get("used") and (used_at is None or limit - used_at > timedelta(minutes=GRACE_MINUTES)))
+        if done:
+            entry.pop("payload", None)
+            entry.pop("usedFrom", None)
+            ends = parse_iso(entry.get("expiresAt")) or limit
+            if limit - max(ends, used_at or ends) > timedelta(days=7):
+                continue
+        kept[token] = entry
+    return kept
+
+
 def save(data):
+    data = scrub(data)
     os.makedirs(DATA_DIR, exist_ok=True)
     tmp = STORE + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
@@ -446,7 +477,7 @@ class Handler(BaseHTTPRequestHandler):
     # ------------------------------------------------------ accès par code
     def make_cookie(self):
         expires = int(time.time()) + COOKIE_DAYS * 86400
-        signature = hmac.new(ADMIN_TOKEN.encode(), str(expires).encode(), hashlib.sha256).hexdigest()[:32]
+        signature = hmac.new(COOKIE_KEY, str(expires).encode(), hashlib.sha256).hexdigest()[:32]
         return f"{expires}.{signature}"
 
     def cookie_valid(self, value):
@@ -456,7 +487,7 @@ class Handler(BaseHTTPRequestHandler):
                 return False
         except (ValueError, AttributeError):
             return False
-        expected = hmac.new(ADMIN_TOKEN.encode(), expires.encode(), hashlib.sha256).hexdigest()[:32]
+        expected = hmac.new(COOKIE_KEY, expires.encode(), hashlib.sha256).hexdigest()[:32]
         return hmac.compare_digest(signature, expected)
 
     def apk_authorized(self):
@@ -466,7 +497,7 @@ class Handler(BaseHTTPRequestHandler):
             return False
         # 1) le code passé en query (pratique pour un script)
         query = parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {}
-        if query.get("code") and hmac.compare_digest(query["code"][0], APK_CODE):
+        if APK_CODE and query.get("code") and hmac.compare_digest(query["code"][0], APK_CODE):
             return True
         # 2) le cookie déposé par la page de connexion
         raw = self.headers.get("Cookie", "")
@@ -697,7 +728,8 @@ class Handler(BaseHTTPRequestHandler):
     # ------------------------------------------------------------------- POST
     def read_json(self, limit=16384):
         length = int(self.headers.get("Content-Length", 0) or 0)
-        if length > limit:
+        # Une taille négative faisait lire jusqu'à la fin de la connexion (fil bloqué).
+        if not 0 <= length <= limit:
             raise ValueError("corps trop volumineux")
         return json.loads(self.rfile.read(length) or b"{}")
 
@@ -861,6 +893,8 @@ class Handler(BaseHTTPRequestHandler):
 
         try:
             length = int(self.headers.get("Content-Length", 0))
+            if not 0 <= length <= 4096:
+                raise ValueError("taille invalide")
             form = parse_qs(self.rfile.read(length).decode("utf-8", "replace"))
         except ValueError:
             form = {}
@@ -955,6 +989,19 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(201, {"ok": True, "file": name, "url": f"{apk_base(self)}/apk/{name}", "sha256": entry["sha256"]})
 
 
+def janitor():
+    """Toutes les heures : purge des codes utilisés ou expirés et des invitations expirées."""
+    while True:
+        try:
+            with LOCK:
+                save(load())
+            with INVITE_LOCK:
+                save_invites(load_invites())
+        except Exception as error:  # le ménage ne doit jamais arrêter le service
+            print(f"menage impossible : {error}", flush=True)
+        time.sleep(3600)
+
+
 def preflight():
     """État des variables critiques au démarrage (jamais de valeur affichée)."""
     checks = [
@@ -972,4 +1019,5 @@ def preflight():
 if __name__ == "__main__":
     print(f"KinWaypoint sur :{PORT} | base={BASE_URL or '(déduite des requêtes)'} | data={DATA_DIR}", flush=True)
     preflight()
+    threading.Thread(target=janitor, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

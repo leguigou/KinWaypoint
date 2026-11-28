@@ -45,6 +45,11 @@ data class TrackingConfig(
     val movingSeconds: Int = DEFAULT_MOVING_SECONDS,
     /** Cadence à l'arrêt, GPS coupé (s) : 10 min par défaut. */
     val stillSeconds: Int = DEFAULT_STILL_SECONDS,
+    /**
+     * Économie d'énergie sévère sous ce niveau de batterie (%), réglée par un
+     * parent pour toute la famille (attribut kwSaverBelow) ; 0 = jamais.
+     */
+    val saverBelow: Int = 0,
 ) {
     val canSeeParents: Boolean get() = apiUrl.isNotBlank() && viewerToken.isNotBlank()
 
@@ -93,6 +98,8 @@ class SettingsRepository(private val context: Context) {
         val PIN_LOCKED_UNTIL = longPreferencesKey("pin_locked_until")
 
         val ACK_ALARM = longPreferencesKey("parent_ack_alarm_id")
+        /** Dernière ouverture de l'écran des notifications (pastille de la cloche). */
+        val EVENTS_SEEN = longPreferencesKey("parent_events_seen_at")
 
         val BIOMETRIC = booleanPreferencesKey("parent_biometric")
         val BIOMETRIC_OFFER_DISMISSED = booleanPreferencesKey("parent_biometric_offer_dismissed")
@@ -124,6 +131,7 @@ class SettingsRepository(private val context: Context) {
 
         val CAD_MOVING = intPreferencesKey("cadence_moving_seconds")
         val CAD_STILL = intPreferencesKey("cadence_still_seconds")
+        val SAVER_BELOW = intPreferencesKey("saver_below_percent")
     }
 
     val mode: Flow<AppMode> = context.dataStore.data.map { prefs ->
@@ -140,6 +148,7 @@ class SettingsRepository(private val context: Context) {
             viewerToken = prefs[Keys.VIEW_TOKEN].orEmpty(),
             movingSeconds = prefs[Keys.CAD_MOVING] ?: DEFAULT_MOVING_SECONDS,
             stillSeconds = prefs[Keys.CAD_STILL] ?: DEFAULT_STILL_SECONDS,
+            saverBelow = prefs[Keys.SAVER_BELOW] ?: 0,
         )
     }
 
@@ -155,7 +164,8 @@ class SettingsRepository(private val context: Context) {
         val prefs = context.dataStore.data.first()
         val token = prefs[Keys.CHILD_VIEWER_TOKEN] ?: return null
         val expires = prefs[Keys.CHILD_VIEWER_EXPIRES] ?: 0L
-        return token.takeIf { expires - System.currentTimeMillis() > 30L * 24 * 3600 * 1000 }
+        // 60 jours de marge : les parents ont deux mois pour le renouveler sur les téléphones (kwViewer).
+        return token.takeIf { expires - System.currentTimeMillis() > 60L * 24 * 3600 * 1000 }
     }
 
     suspend fun cacheChildViewerToken(token: String, expires: Long) {
@@ -268,6 +278,13 @@ class SettingsRepository(private val context: Context) {
         context.dataStore.edit { prefs -> prefs[Keys.PUSH_TOKEN] = token }
     }
 
+    /** Heure de la dernière consultation des notifications (0 = jamais). */
+    val eventsSeenAt: Flow<Long> = context.dataStore.data.map { prefs -> prefs[Keys.EVENTS_SEEN] ?: 0L }
+
+    suspend fun markEventsSeen(time: Long = System.currentTimeMillis()) {
+        context.dataStore.edit { prefs -> prefs[Keys.EVENTS_SEEN] = time }
+    }
+
     suspend fun acknowledgeAlarm(id: Long) {
         context.dataStore.edit { prefs ->
             if (id > (prefs[Keys.ACK_ALARM] ?: 0L)) prefs[Keys.ACK_ALARM] = id
@@ -298,6 +315,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.VIEW_TOKEN] = config.viewerToken
             prefs[Keys.CAD_MOVING] = config.movingSeconds
             prefs[Keys.CAD_STILL] = config.stillSeconds
+            prefs[Keys.SAVER_BELOW] = config.saverBelow
         }
     }
 
@@ -307,6 +325,16 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setMode(mode: AppMode) {
         context.dataStore.edit { prefs -> prefs[Keys.MODE] = mode.name }
+        resetRemoteState()
+    }
+
+    /**
+     * Repart d'un état propre (nouvelle liaison, changement de mode) : sinon un téléphone
+     * mis en sommeil avec un ancien accès resterait endormi pour toujours.
+     */
+    fun resetRemoteState() {
+        fr.kinwaypoint.app.service.Sleep.reset(context)
+        fr.kinwaypoint.app.service.RemoteActions.resetHealth(context)
     }
 
     suspend fun saveParent(config: ParentConfig) {

@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package fr.kinwaypoint.app.ui
 
 import android.graphics.Bitmap
@@ -188,7 +190,7 @@ fun HistoryScreen(
             val result = withContext(Dispatchers.IO) {
                 runCatching { members.associate { m -> m.id to api.positions(token, m.id, from, to) } }
             }
-            result.onSuccess { traces = it; error = null }.onFailure { error = it.message ?: "Historique indisponible" }
+            result.onSuccess { traces = it; error = null }.onFailure { error = friendlyError(it, "Historique indisponible") }
             loading = false
             if (day != today) break
             delay(60_000)
@@ -282,8 +284,9 @@ fun HistoryScreen(
             }
 
             // Qui afficher
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+            // Gélules qui passent à la ligne : tout le monde reste visible, rien hors de l'écran.
+            androidx.compose.foundation.layout.FlowRow(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 FilterChip(selected = focus == null, onClick = { focus = null; highlighted = null }, label = { Text("Tout le monde") })

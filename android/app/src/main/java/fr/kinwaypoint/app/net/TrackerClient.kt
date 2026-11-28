@@ -27,7 +27,14 @@ class TrackerClient {
      * @param notificationToken jeton Firebase du téléphone, à transmettre une fois :
      *   Traccar l'enregistre sur l'appareil pour pouvoir le réveiller à distance.
      */
-    fun send(serverUrl: String, deviceId: String, fix: LocationFix, notificationToken: String? = null): Result<String> = runCatching {
+    fun send(
+        serverUrl: String,
+        deviceId: String,
+        fix: LocationFix,
+        notificationToken: String? = null,
+        /** Dernier déverrouillage du téléphone (ms), lu au moment de l'envoi : toujours la valeur la plus récente. */
+        lastUnlockAt: Long? = null,
+    ): Result<String> = runCatching {
         val body = FormBody.Builder()
             .add("id", deviceId)
             .add("timestamp", (fix.time / 1000L).toString())
@@ -41,7 +48,9 @@ class TrackerClient {
             .add("batt", fix.battery.toString())
             .add("charge", fix.charging.toString())
             .apply {
-                fix.alarm?.let { add("alarm", it) }
+                // Traccar et les modèles de notification attendent « sos » en minuscules
+                // (Position.ALARM_SOS) ; « SOS » ne correspondait à aucune règle.
+                fix.alarm?.let { add("alarm", if (it.equals("sos", ignoreCase = true)) "sos" else it) }
                 fix.fixAgeSeconds?.let { add("fixAge", it.toString()) }
                 fix.ringer?.let { add("ringer", it) }
                 // « ssid » et non « wifi » : « wifi » est réservé par le protocole OsmAnd
@@ -53,6 +62,10 @@ class TrackerClient {
                 fix.kmh?.let { add("kmh", String.format(Locale.US, "%.1f", it)) }
                 // Wi-Fi activé ou coupé (« wifiOn » : pas un nom réservé du protocole OsmAnd).
                 fix.wifiOn?.let { add("wifiOn", it.toString()) }
+                // Dernier déverrouillage (secondes ; « unlock » n'est pas réservé par le protocole OsmAnd).
+                lastUnlockAt?.takeIf { it > 0 }?.let { add("unlock", (it / 1000L).toString()) }
+                // Économie d'énergie active (« eco » : pas un nom réservé du protocole OsmAnd).
+                if (fix.eco) add("eco", "true")
             }
             .build()
 
@@ -63,9 +76,16 @@ class TrackerClient {
 
         http.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
-                error("HTTP ${response.code}")
+                // 4xx (hors délai dépassé / trop de requêtes) : le serveur a lu la position
+                // et la refuse. Tout le reste (5xx, proxy, coupure) est passager.
+                val code = response.code
+                if (code in 400..499 && code != 408 && code != 429) throw RejectedException(code)
+                error("HTTP $code")
             }
             response.body?.string().orEmpty().trim()
         }
     }
 }
+
+/** Position refusée par le serveur lui-même (erreur 4xx), pas une panne passagère. */
+class RejectedException(val code: Int) : Exception("HTTP $code")

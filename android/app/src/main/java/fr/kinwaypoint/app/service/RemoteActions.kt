@@ -7,6 +7,8 @@ import fr.kinwaypoint.app.data.SettingsRepository
 import fr.kinwaypoint.app.net.AudioRelay
 import fr.kinwaypoint.app.net.TraccarApi
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Demandes d'un parent pour CE téléphone (faire sonner, écoute en direct),
@@ -24,9 +26,35 @@ object RemoteActions {
     private const val TAG = "KinWaypoint"
     private const val MAX_AGE_MS = 3 * 60_000L
     @Volatile private var lastCheck = 0L
+    // Une seule lecture à la fois (réveil Firebase, sonnerie toutes les 3 s, après un envoi) :
+    // deux lectures simultanées lançaient deux fois la même écoute, et la 2e coupait la 1re.
+    private val lock = Mutex()
+    private const val PREFS = "remote_actions"
+    private const val KEY_AUTH_FAILED = "authFailedAt"
 
-    /** À appeler au réveil Firebase (force = true) et après chaque envoi de position. */
+    /**
+     * Accès famille refusé par le serveur (jeton lecteur expiré ou révoqué) : le téléphone
+     * ne lit plus rien à distance, ni la réactivation après une mise en sommeil. Affiché
+     * dans le check-up de l'enfant (« Relier de nouveau »).
+     */
+    fun accessExpired(context: Context): Boolean =
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(KEY_AUTH_FAILED, 0L) > 0L
+
+    /** Nouvelle liaison ou changement de mode : on repart d'un état propre. */
+    fun resetHealth(context: Context) {
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_AUTH_FAILED).apply()
+    }
+
+    /**
+     * À appeler au réveil Firebase (force = true), après chaque envoi de position et,
+     * en sommeil, par le chien de garde (seule façon de savoir qu'on a été réactivé).
+     */
     suspend fun check(context: Context, force: Boolean = false) {
+        if (!force && System.currentTimeMillis() - lastCheck < 60_000L) return
+        lock.withLock { checkLocked(context, force) }
+    }
+
+    private suspend fun checkLocked(context: Context, force: Boolean) {
         val now = System.currentTimeMillis()
         if (!force && now - lastCheck < 60_000L) return
         lastCheck = now
@@ -39,10 +67,49 @@ object RemoteActions {
             tracking.canSeeParents -> tracking.apiUrl to tracking.viewerToken
             else -> return
         }
-        val attrs = runCatching { TraccarApi(apiUrl).pendingActions(token, tracking.deviceId) }
-            .onFailure { Log.w(TAG, "demandes à distance illisibles : ${it.message}") }
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val device = runCatching { TraccarApi(apiUrl).ownDevice(token, tracking.deviceId) }
+            .onFailure {
+                Log.w(TAG, "demandes à distance illisibles : ${it.message}")
+                if (it is fr.kinwaypoint.app.net.AuthException) prefs.edit().putLong(KEY_AUTH_FAILED, now).apply()
+            }
             .getOrNull() ?: return
-        val prefs = context.getSharedPreferences("remote_actions", Context.MODE_PRIVATE)
+        prefs.edit().remove(KEY_AUTH_FAILED).apply()
+        val attrs = device.optJSONObject("attributes") ?: org.json.JSONObject()
+
+        // Accès famille renouvelé par un parent avant expiration (attribut kwViewer) :
+        // sans lui, le téléphone ne pourrait plus rien lire au bout d'un an, pas même
+        // sa réactivation après une mise en sommeil.
+        val freshViewer = attrs.optString("kwViewer")
+        if (freshViewer.isNotBlank() && repository.mode.first() == AppMode.CHILD) {
+            val cfg = repository.config.first()
+            if (cfg.viewerToken != freshViewer) {
+                repository.save(cfg.copy(viewerToken = freshViewer))
+                Log.i(TAG, "accès famille renouvelé par un parent")
+            }
+        }
+
+        // SMS de secours : numéros des parents et prénom, gardés pour un SOS sans Internet.
+        SosSms.remember(context.applicationContext, device.optString("name"), attrs.optString("kwSosPhones"))
+
+        // Membre désactivé par un parent : le téléphone se met en sommeil et n'émet plus
+        // rien (sauf un SOS). Réactivé : le suivi repart. Juste après un SOS, on reste éveillé.
+        val app = context.applicationContext
+        val shouldSleep = attrs.optBoolean("kwHidden", false) && !Sleep.sosRecently(app)
+        if (shouldSleep != Sleep.isAsleep(app)) {
+            Sleep.set(app, shouldSleep)
+            if (shouldSleep) {
+                Log.i(TAG, "membre désactivé par un parent : mise en sommeil")
+                TrackingService.stop(app)
+            } else {
+                Log.i(TAG, "membre réactivé par un parent : reprise du suivi")
+                val cfg = repository.config.first()
+                if (cfg.enabled && cfg.isValid) runCatching { TrackingService.start(app) }
+                    .onFailure { Log.w(TAG, "reprise du suivi refusée par Android", it) }
+            }
+        }
+        // En sommeil : aucune autre demande (sonnerie, écoute, cadences) n'est traitée.
+        if (shouldSleep) return
 
         // Cadences réglées par un parent (kwIntNormal / kwIntMoving / kwIntStill).
         val normal = attrs.optInt("kwIntNormal", 0)
@@ -57,9 +124,28 @@ object RemoteActions {
             }
         }
 
-        // Sonnerie : demande récente et pas encore traitée.
+        // Économie d'énergie : seuil de batterie choisi par un parent pour toute la famille.
+        val saverBelow = attrs.optInt("kwSaverBelow", 0).coerceIn(0, 100)
+        val currentCfg = repository.config.first()
+        if (currentCfg.saverBelow != saverBelow) {
+            repository.save(currentCfg.copy(saverBelow = saverBelow))
+            Log.i(TAG, "économie d'énergie reçue des parents : sous $saverBelow %")
+            TrackingService.reload(context.applicationContext)
+        }
+
+        // Arrêt de la sonnerie demandé par un parent (plus récent que la demande de sonner).
         val ring = attrs.optLong("kwRing", 0L)
-        if (ring > prefs.getLong("ring", 0L) && now - ring in -60_000L..MAX_AGE_MS) {
+        val ringStop = attrs.optLong("kwRingStop", 0L)
+        if (ringStop > prefs.getLong("ringStop", 0L) && now - ringStop in -60_000L..MAX_AGE_MS) {
+            prefs.edit().putLong("ringStop", ringStop).apply()
+            Log.i(TAG, "demande à distance : arrêter la sonnerie")
+            RingAlarm.stop(context.applicationContext)
+        }
+
+        // Sonnerie : demande récente, pas encore traitée, et pas annulée depuis.
+        if (ring > ringStop && ring > prefs.getLong("ring", 0L) && ring > RingAlarm.lastStoppedAt &&
+            now - ring in -60_000L..MAX_AGE_MS
+        ) {
             prefs.edit().putLong("ring", ring).apply()
             Log.i(TAG, "demande à distance : faire sonner")
             RingAlarm.start(context.applicationContext)

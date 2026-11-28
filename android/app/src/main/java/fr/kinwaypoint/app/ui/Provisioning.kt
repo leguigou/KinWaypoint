@@ -166,7 +166,7 @@ fun SetupQrDialog(name: String, payload: SetupPayload, onDismiss: () -> Unit, in
                     } else {
                         Text(
                             "Pratique si le téléphone n'est pas à côté de toi : un code de 8 chiffres, valable 1 h, à taper " +
-                                "dans « J'ai un code d'invitation » sur son téléphone.",
+                                "sur son téléphone dans « Relier ce téléphone ».",
                             fontSize = 13.sp,
                             color = Muted,
                         )
@@ -193,7 +193,7 @@ fun SetupQrDialog(name: String, payload: SetupPayload, onDismiss: () -> Unit, in
                                         )
                                     withContext(Dispatchers.IO) {
                                         runCatching { fr.kinwaypoint.app.net.RemoteConfig.createInvite(FAMILY_HUB, inviteToken, config) }
-                                    }.onSuccess { invite = it }.onFailure { error = it.message ?: "Création du code impossible" }
+                                    }.onSuccess { invite = it }.onFailure { error = friendlyError(it, "Création du code impossible") }
                                     busy = false
                                 }
                             },
@@ -204,17 +204,17 @@ fun SetupQrDialog(name: String, payload: SetupPayload, onDismiss: () -> Unit, in
                 }
                 Image(bitmap = bitmap, contentDescription = "QR code de configuration", modifier = Modifier.size(260.dp))
                 Text(
-                    "Sur son téléphone : mode Enfant → Réglages parent → « Scanner le QR code ».",
+                    "Sur son téléphone : « Enfant », code PIN parent, puis « Scanner le QR code ». Tout le reste est automatique.",
                     fontSize = 13.sp,
                     color = Muted,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
                 Text(
-                    "Ce code contient l'identifiant secret de l'appareil : ne le photographie pas, ne l'envoie pas.",
+                    "Ce QR code relie le téléphone à la famille : ne le photographie pas, ne l'envoie pas.",
                     fontSize = 12.sp,
                     color = Danger,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
-                Text("Serveur : ${payload.serverUrl}", fontSize = 12.sp, color = Muted)
-                Text(payload.deviceId, fontFamily = FontFamily.Monospace, fontSize = 12.sp, color = Muted)
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Fermer") } },
@@ -247,15 +247,24 @@ fun AddChildDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                OutlinedTextField(
-                    value = trackUrl,
-                    onValueChange = { trackUrl = it },
-                    label = { Text("Adresse d'envoi des positions") },
-                    supportingText = { Text("Le domaine du port 5055, pas celui de l'interface") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                )
+                // Adresse technique pré-remplie : cachée sous « Réglages avancés », sauf si elle
+                // manque ou semble fausse (on ne la montre que quand il faut vraiment la corriger).
+                var advanced by remember { mutableStateOf(!trackUrl.trim().startsWith("https://")) }
+                if (advanced) {
+                    OutlinedTextField(
+                        value = trackUrl,
+                        onValueChange = { trackUrl = it },
+                        label = { Text("Adresse du serveur de suivi") },
+                        supportingText = { Text("Fournie par la personne qui a installé le serveur.") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    )
+                } else {
+                    TextButton(onClick = { advanced = true }, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
+                        Text("Réglages avancés", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
                 error?.let { Text(it, color = Danger, fontSize = 13.sp) }
                 if (busy) CircularProgressIndicator()
             }
@@ -280,7 +289,7 @@ fun AddChildDialog(
                         result.onSuccess {
                             repository.saveParent(config.copy(trackUrl = trackUrl.trim()))
                             onCreated(name.trim(), childSetupPayload(repository, config, trackUrl.trim(), id))
-                        }.onFailure { error = it.message ?: "Création impossible" }
+                        }.onFailure { error = friendlyError(it, "Création impossible") }
                         busy = false
                     }
                 },

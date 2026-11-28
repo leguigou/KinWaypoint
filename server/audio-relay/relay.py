@@ -9,7 +9,11 @@ rien n'est enregistré, rien n'est écrit sur disque.
 
 Sécurité :
 - seul un parent (role=sub) peut créer une salle ; l'enfant ne fait que la rejoindre ;
-- le secret est comparé en temps constant ; 20 salles au maximum ;
+- deux secrets : celui de l'auditeur (reste sur le téléphone du parent) et celui
+  du micro (« pub », seul transmis à l'enfant via Traccar). Connaître le secret du
+  micro permet de diffuser, jamais d'écouter ;
+- un seul auditeur par salle : personne ne peut écouter en plus, discrètement ;
+- secrets comparés en temps constant ; 20 salles au maximum, 3 par adresse IP ;
 - une salle sans enfant au bout de 2 min, ou plus vieille que la durée maximale
   (10 min par défaut), est fermée ; quand le parent raccroche, l'enfant est coupé.
 """
@@ -33,10 +37,11 @@ PORT = int(os.environ.get("KW_AUDIO_PORT", "8765"))
 MAX_SESSION = int(os.environ.get("KW_AUDIO_MAX_SECONDS", "600"))
 WAIT_PUB = 120
 MAX_ROOMS = 20
-MAX_SUBS = 3
+MAX_SUBS = 1
+MAX_ROOMS_PER_IP = 3
 ROOM_RE = re.compile(r"^[A-Za-z0-9]{16,64}$")
 
-# salle -> {"secret", "pub", "subs", "created"}
+# salle -> {"secret", "pub_secret", "pub", "subs", "created", "ip"}
 rooms = {}
 
 
@@ -56,6 +61,12 @@ async def handler(ws):
     query = parse_qs(url.query)
     role = query.get("role", [""])[0]
     secret = query.get("secret", [""])[0]
+    # Secret du micro fourni par le parent à la création ; ancien parent : le même secret.
+    pub_secret = query.get("pub", [""])[0] or secret
+    # Adresse du client : derrière Traefik, la DERNIÈRE de X-Forwarded-For (ajoutée par
+    # Traefik ; les précédentes viennent du client et peuvent être inventées).
+    forwarded = ws.request.headers.get("X-Forwarded-For", "")
+    ip = forwarded.split(",")[-1].strip() or (ws.remote_address[0] if ws.remote_address else "?")
 
     if not ROOM_RE.match(room) or len(secret) < 16 or role not in ("pub", "sub"):
         await ws.close(4400, "requête invalide")
@@ -67,12 +78,16 @@ async def handler(ws):
         if role != "sub":
             await ws.close(4404, "salle inconnue")
             return
-        if len(rooms) >= MAX_ROOMS:
+        if len(rooms) >= MAX_ROOMS or sum(1 for x in rooms.values() if x["ip"] == ip) >= MAX_ROOMS_PER_IP:
             await ws.close(4429, "trop de salles")
             return
-        r = rooms[room] = {"secret": secret, "pub": None, "subs": set(), "created": time.monotonic()}
+        if len(pub_secret) < 16:
+            await ws.close(4400, "requête invalide")
+            return
+        r = rooms[room] = {"secret": secret, "pub_secret": pub_secret, "pub": None, "subs": set(), "created": time.monotonic(), "ip": ip}
         log.info("salle %s… ouverte", room[:6])
-    elif not hmac.compare_digest(r["secret"], secret):
+    elif not hmac.compare_digest(r["pub_secret"] if role == "pub" else r["secret"], secret):
+        # Le micro présente son secret, l'auditeur le sien : jamais l'un pour l'autre.
         await ws.close(4403, "secret invalide")
         return
 
