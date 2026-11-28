@@ -309,6 +309,17 @@ demande pas de mise à jour. En cas de doute, mettre à jour.
     (`MemberPosition.unlockAt`) ; l'accueil de l'enfant dit ce qui est
     partagé (transparence, jamais de suivi caché).
 
+25. **Serveur config-api** : pas de code par défaut pour le dépôt d'APK
+    (`KW_APK_CODE` vide ou « azerty » = page fermée), cookie signé avec
+    `KW_ADMIN_TOKEN` ou une clé aléatoire (jamais vide), 5 essais de code par
+    IP / 15 min (compteur séparé de celui des invitations), `Content-Length`
+    borné, purge horaire (`janitor`) : le contenu des codes de configuration
+    (dont l'identifiant d'appareil) est effacé après usage ou expiration.
+26. **Relais audio** : deux secrets (auditeur gardé par le parent, `pub` seul
+    dans `kwListen`), `MAX_SUBS = 1`, 3 salles par IP, `kwListen` effacé en
+    fin d'écoute (`clearListen`). Tester en local avec `websockets` comme dans
+    la session de durcissement (espion refusé 4403, 2e auditeur 4429).
+
 24. **File d'envoi** : une position n'est écartée qu'après 10 refus 4xx du
     serveur (`RejectedException`, hors 408/429) ; une panne (5xx, proxy,
     coupure) n'écarte jamais rien, et une ligne avec `alarm` (SOS, bien

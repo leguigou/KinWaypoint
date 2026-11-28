@@ -854,6 +854,11 @@ class TraccarApi(baseUrl: String) {
         return locateNow(token, deviceId)
     }
 
+    /** Fin d'écoute : la demande (salle + secret du micro) est effacée de l'appareil. */
+    fun clearListen(token: String, deviceId: Long) {
+        updateAttributes(token, deviceId) { attrs -> attrs.remove("kwListen") }
+    }
+
     /** Demande une position tout de suite (réveil Firebase). false si le téléphone n'est pas joignable ainsi. */
     fun locateNow(token: String, deviceId: Long): Boolean = runCatching {
         sendCommand(token, JSONObject().put("deviceId", deviceId).put("type", "positionSingle"))

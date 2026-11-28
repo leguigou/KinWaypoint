@@ -63,7 +63,7 @@ Un serveur **Traccar** collecte, stocke et déclenche les alertes.
     podomètre et l'accéléromètre, et la position est figée pour ne pas
     enregistrer le « tremblement » du GPS.
 - **Fréquence réglable à distance**, par personne (Paramètres → Famille →
-  Fréquence de suivi) : Économe, Équilibré (par défaut), Précis, ou réglage
+  fiche du membre) : Économe, Équilibré (par défaut), Précis, ou réglage
   libre des trois délais. Le téléphone l'applique à son prochain envoi.
 - **Sans réseau, rien n'est perdu** : les positions sont gardées sur le
   téléphone (jusqu'à 20 000, soit plusieurs jours de déplacement) puis envoyées
@@ -387,7 +387,9 @@ docker compose exec -T tracker-db psql -v ON_ERROR_STOP=1 -U tracker -d tracker 
 4. Appliquer la rétention.
 
 Le service `config-api` (dépôt d'APK) se déploie à part, sur `<domaine-famille>`
-chemin `/apk`. Définis un code d'accès propre à ton instance (`KW_APK_CODE`).
+chemin `/apk`. Définis un code d'accès propre à ton instance (`KW_APK_CODE`) :
+**il n'y a plus de code par défaut**, sans lui la page web du dépôt reste fermée
+(les mises à jour des téléphones ne sont pas concernées).
 
 ### Variables d'environnement
 

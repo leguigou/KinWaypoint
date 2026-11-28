@@ -44,6 +44,7 @@ import fr.kinwaypoint.app.net.AudioRelay
 import fr.kinwaypoint.app.net.Member
 import fr.kinwaypoint.app.net.TraccarApi
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.Request
@@ -75,7 +76,9 @@ fun ListenScreen(api: TraccarApi, token: String, member: Member, photo: Bitmap?,
 
     // Salle à usage unique : le parent l'ouvre AVANT que l'enfant soit appelé.
     val room = remember { AudioRelay.randomId() }
+    // Secret d'écoute (reste sur ce téléphone) et secret du micro (envoyé à l'enfant) : distincts.
     val secret = remember { AudioRelay.randomId() }
+    val micSecret = remember { AudioRelay.randomId() }
     var socket by remember { mutableStateOf<WebSocket?>(null) }
 
     val track = remember {
@@ -108,7 +111,7 @@ fun ListenScreen(api: TraccarApi, token: String, member: Member, photo: Bitmap?,
             return@LaunchedEffect
         }
         runCatching { track?.play() }
-        val request = Request.Builder().url(AudioRelay.url(relay, room, "sub", secret)).build()
+        val request = Request.Builder().url(AudioRelay.listenerUrl(relay, room, secret, micSecret)).build()
         socket = AudioRelay.client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 set(ListenPhase.Waiting)
@@ -138,8 +141,8 @@ fun ListenScreen(api: TraccarApi, token: String, member: Member, photo: Bitmap?,
             }
         })
         // Salle prête : on appelle le téléphone de l'enfant (commande + réveil Firebase).
-        val sent = withContext(Dispatchers.IO) { runCatching { api.startListen(token, member.id, room, secret) } }
-        if (sent.isFailure) set(ListenPhase.Ended("Impossible d'envoyer la demande : ${sent.exceptionOrNull()?.message}"))
+        val sent = withContext(Dispatchers.IO) { runCatching { api.startListen(token, member.id, room, micSecret) } }
+        if (sent.isFailure) set(ListenPhase.Ended("Impossible d'envoyer la demande : " + friendlyError(sent.exceptionOrNull(), "réessaie dans un instant.")))
     }
 
     // Chronomètre pendant l'écoute.
@@ -152,6 +155,8 @@ fun ListenScreen(api: TraccarApi, token: String, member: Member, photo: Bitmap?,
             // Quitter l'écran = raccrocher : le relais coupe aussitôt le micro de l'enfant.
             socket?.close(1000, "fin")
             track?.let { runCatching { it.stop() }; it.release() }
+            // La demande d'écoute ne reste pas sur le serveur après usage.
+            kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch { runCatching { api.clearListen(token, member.id) } }
         }
     }
 

@@ -548,7 +548,6 @@ fun ParentHomeScreen(
 
     // Tracés du jour (carte, distances parcourues) : rechargés chaque minute
     // quand la carte est ouverte, toutes les 5 minutes sinon.
-    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(mapOpen, members.map { it.id }) {
         while (true) {
             // Appli en arrière-plan : on attend qu'elle revienne au lieu de retélécharger
