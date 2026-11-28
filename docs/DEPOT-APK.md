@@ -10,9 +10,8 @@ serveur déduit ses propres adresses des requêtes reçues (ou de `KW_APK_BASE_U
 et `KW_BASE_URL` s'ils sont définis).
 
 L'accès se fait par un **code** saisi dans un champ unique, à définir dans
-`KW_APK_CODE` (**obligatoire** : sans lui, ou avec l'ancien « azerty », la page
-web du dépôt reste fermée ; les téléphones, eux, continuent de recevoir les mises à
-jour). 5 essais ratés par adresse et par quart d'heure. Une fois validé, le serveur dépose un cookie signé
+`KW_APK_CODE` (**obligatoire** : sans lui, la page web du dépôt reste fermée ; les
+téléphones, eux, continuent de recevoir les mises à jour). Une fois validé, le serveur dépose un cookie signé
 (HMAC, 30 jours, `HttpOnly`, `Secure`) : plus rien à retaper ensuite.
 `/apk/logout` efface le cookie.
 
@@ -25,6 +24,18 @@ curl "https://famille.exemple.fr/apk/index.json?code=<code>"
 
 `GET /apk/index.json` renvoie la liste en JSON. `GET /apk/<fichier>` sert le
 fichier avec le bon type MIME.
+
+Garde-fous du code d'accès :
+
+- **10 essais par 15 minutes et par adresse IP**. L'IP réelle est lue en **fin**
+  de chaîne `X-Forwarded-For` (celle que Traefik ajoute) : envoyer soi-même un
+  en-tête falsifié ne contourne donc pas le verrou.
+- **Fail-closed** : sans `KW_APK_CODE`, le dépôt répond `503` « non configuré »
+  au lieu de retomber sur une valeur par défaut connue. Les routes publiques
+  `latest.json` / `latest.apk` restent servies pour ne pas casser les mises à
+  jour de l'appli.
+- Au démarrage, le serveur journalise l'état des six variables critiques
+  (`OK` / `MANQUE` avec la conséquence), jamais leur valeur.
 
 ## Mise à jour depuis l'appli (routes publiques)
 

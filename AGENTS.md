@@ -310,9 +310,11 @@ demande pas de mise à jour. En cas de doute, mettre à jour.
     partagé (transparence, jamais de suivi caché).
 
 25. **Serveur config-api** : pas de code par défaut pour le dépôt d'APK
-    (`KW_APK_CODE` vide ou « azerty » = page fermée), cookie signé avec
-    `KW_ADMIN_TOKEN` ou une clé aléatoire (jamais vide), 5 essais de code par
-    IP / 15 min (compteur séparé de celui des invitations), `Content-Length`
+    (`KW_APK_CODE` vide = page fermée, 503 ; `latest.json` / APK restent
+    publics), verrou `LOGIN_TRIES` de 10 essais par IP / 15 min (IP réelle =
+    dernière entrée de `X-Forwarded-For`, `Handler.client_ip`), état des
+    variables au démarrage (`preflight`, jamais leur valeur), cookie signé
+    avec `KW_ADMIN_TOKEN` ou une clé aléatoire (jamais vide), `Content-Length`
     borné, purge horaire (`janitor`) : le contenu des codes de configuration
     (dont l'identifiant d'appareil) est effacé après usage ou expiration.
 26. **Relais audio** : deux secrets (auditeur gardé par le parent, `pub` seul
