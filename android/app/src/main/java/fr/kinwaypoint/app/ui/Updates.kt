@@ -343,30 +343,31 @@ fun UpdateBanner() {
 private fun ProgressBar3D(progress: Float, color: androidx.compose.ui.graphics.Color) {
     val p = progress.coerceIn(0f, 1f)
     Box(
-        Modifier.fillMaxWidth().height(18.dp).clip(CircleShape)
+        // Relief discret : piste presque plate, remplissage à peine bombé, petit reflet.
+        Modifier.fillMaxWidth().height(14.dp).clip(CircleShape)
             .background(
                 androidx.compose.ui.graphics.Brush.verticalGradient(
-                    listOf(color.copy(alpha = 0.22f), color.copy(alpha = 0.08f)),
+                    listOf(color.copy(alpha = 0.16f), color.copy(alpha = 0.09f)),
                 ),
             ),
     ) {
         if (p > 0f) {
             Box(
-                Modifier.fillMaxWidth(p).height(18.dp).clip(CircleShape)
+                Modifier.fillMaxWidth(p).height(14.dp).clip(CircleShape)
                     .background(
                         androidx.compose.ui.graphics.Brush.verticalGradient(
                             listOf(
-                                androidx.compose.ui.graphics.lerp(color, androidx.compose.ui.graphics.Color.White, 0.25f),
+                                androidx.compose.ui.graphics.lerp(color, androidx.compose.ui.graphics.Color.White, 0.12f),
                                 color,
-                                androidx.compose.ui.graphics.lerp(color, androidx.compose.ui.graphics.Color.Black, 0.15f),
+                                androidx.compose.ui.graphics.lerp(color, androidx.compose.ui.graphics.Color.Black, 0.06f),
                             ),
                         ),
                     ),
             ) {
                 // Reflet : fine bande claire sur le haut du remplissage.
                 Box(
-                    Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 3.dp).height(5.dp).clip(CircleShape)
-                        .background(androidx.compose.ui.graphics.Color.White.copy(alpha = 0.35f)),
+                    Modifier.fillMaxWidth().padding(horizontal = 7.dp, vertical = 3.dp).height(3.dp).clip(CircleShape)
+                        .background(androidx.compose.ui.graphics.Color.White.copy(alpha = 0.18f)),
                 )
             }
         }
