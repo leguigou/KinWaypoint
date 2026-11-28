@@ -30,6 +30,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.BatteryFull
+import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.GpsFixed
@@ -285,6 +286,7 @@ fun ChildSettingsScreen(
     /** Relier de nouveau ce téléphone (QR ou code d'invitation). */
     onRelink: () -> Unit = {},
 ) {
+    val asleep = rememberAsleep()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -338,8 +340,13 @@ fun ChildSettingsScreen(
                 ),
                 CheckItem(
                     Icons.Default.MyLocation, "Suivi actif",
-                    if (status.running) "Le suivi tourne en arrière-plan." else "Le suivi est arrêté.",
-                    ok = status.running && config.enabled,
+                    when {
+                        asleep -> "En sommeil : un parent a désactivé ce téléphone. Le SOS marche toujours."
+                        status.running -> "Le suivi tourne en arrière-plan."
+                        else -> "Le suivi est arrêté."
+                    },
+                    // En sommeil, c'est voulu par un parent : rien à corriger ici.
+                    ok = asleep || (status.running && config.enabled),
                     fixLabel = "Démarrer",
                     fix = { if (config.isValid) save(enabled = true) { TrackingService.start(context) } else onRelink() },
                 ),
@@ -377,6 +384,7 @@ fun ChildSettingsScreen(
                     ChildCategoryRow(Icons.Default.MyLocation, MaterialTheme.colorScheme.primary, "Suivi",
                         when {
                             !config.isValid -> "Non configuré"
+                            asleep -> "En sommeil"
                             status.running -> "Actif · envoi toutes les ${config.intervalSeconds / 60} min"
                             else -> "Arrêté"
                         }) { category = "tracking" }
@@ -657,7 +665,9 @@ private fun SosFeedback(status: TrackingStatusState) {
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun StatusCard(status: TrackingStatusState, permissions: PermissionSnapshot) {
+    val asleep = rememberAsleep()
     val (icon, title) = when {
+        asleep -> Icons.Default.Bedtime to "En sommeil"
         !status.running -> Icons.Default.PauseCircle to "Suivi arrêté"
         status.lastOk == false -> Icons.Default.CloudOff to "En attente de réseau"
         status.lastSentAt == null -> Icons.Default.MyLocation to "Recherche d'une position…"
@@ -665,6 +675,7 @@ fun StatusCard(status: TrackingStatusState, permissions: PermissionSnapshot) {
         else -> Icons.Default.CheckCircle to "Suivi actif"
     }
     val gradient = when {
+        asleep -> listOf(Color(0xFF3B3F73), Color(0xFF6366F1))
         !status.running -> listOf(Color(0xFF6B6F86), Color(0xFF8A8EA6))
         status.lastOk == false -> listOf(Color(0xFFF59F00), Color(0xFFFF7A59))
         else -> AppTheme.colors.heroGradient
@@ -686,11 +697,20 @@ fun StatusCard(status: TrackingStatusState, permissions: PermissionSnapshot) {
             ) { Icon(icon, contentDescription = null, tint = Color.White) }
             Column {
                 Text(title, color = Color.White, style = MaterialTheme.typography.titleLarge)
-                status.lastSentAt?.let {
+                if (!asleep) status.lastSentAt?.let {
                     Text("Dernier envoi à ${formatTime(it)}", color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
+        if (asleep) {
+            // Transparence : on dit clairement pourquoi rien ne part, et que le SOS reste possible.
+            Text(
+                "Un parent a désactivé ce téléphone : il n'envoie plus rien (ni position, ni pas, ni alertes). " +
+                    "Le bouton SOS marche toujours.",
+                color = Color.White,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        } else {
         androidx.compose.foundation.layout.FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -713,6 +733,7 @@ fun StatusCard(status: TrackingStatusState, permissions: PermissionSnapshot) {
                 Icon(Icons.Default.NotificationsOff, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
                 Text("Notifications désactivées : le suivi peut être interrompu.", color = Color.White, style = MaterialTheme.typography.bodySmall)
             }
+        }
         }
     }
 }
@@ -911,3 +932,8 @@ fun LocationOffBanner(actions: PlatformActions, who: String = "ta position") {
         }
     }
 }
+
+/** Téléphone mis en sommeil par un parent (membre désactivé), suivi en direct. */
+@Composable
+internal fun rememberAsleep(): Boolean =
+    fr.kinwaypoint.app.service.Sleep.flow(LocalContext.current).collectAsState().value == true

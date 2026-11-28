@@ -889,6 +889,37 @@ class TraccarApi(baseUrl: String) {
     }
 
     /**
+     * Membres désactivés (en sommeil) : les alertes de l'appli de ce compte, sauf le SOS,
+     * ne visent plus que les appareils affichés. Sinon « pas de nouvelles de … » partirait
+     * pour un téléphone qui dort volontairement. Traccar ne sait pas exclure un appareil
+     * d'une règle « tous les appareils » (always) : la règle passe alors en always = false
+     * avec un lien vers chaque appareil affiché ; sans membre désactivé, retour à always.
+     * Les règles créées à la main sur le serveur (sans kwRule) ne sont pas touchées.
+     */
+    fun syncAlertDevices(token: String, visibleIds: List<Long>, hiddenIds: List<Long>) {
+        val array = getArray(token, url("api/notifications"))
+        val always = hiddenIds.isEmpty()
+        for (i in 0 until array.length()) {
+            val rule = array.getJSONObject(i)
+            val key = rule.optJSONObject("attributes")?.optString("kwRule").orEmpty()
+            if (key.isBlank() || key == AlertRule.SOS.key) continue
+            val id = rule.getLong("id")
+            fun permission(deviceId: Long) = JSONObject().put("deviceId", deviceId).put("notificationId", id)
+                .toString().toRequestBody("application/json".toMediaType())
+            if (!always) {
+                // Liens d'abord : la règle ne doit jamais se retrouver sans appareil, même un instant.
+                visibleIds.forEach { d -> runCatching { authorized(token, Request.Builder().url(url("api/permissions")).post(permission(d))).close() } }
+                hiddenIds.forEach { d -> runCatching { authorized(token, Request.Builder().url(url("api/permissions")).delete(permission(d))).close() } }
+            }
+            if (rule.optBoolean("always") != always) {
+                // PUT complet (Traccar refuse les mises à jour partielles).
+                rule.put("always", always)
+                putObject(token, url("api/notifications/$id"), rule.toString())
+            }
+        }
+    }
+
+    /**
      * Alerte de proximité calculée par Traccar : chaque enfant est lié au téléphone
      * du parent, avec une distance d'entrée (attribut proximityEnterDistance).
      * Quand une position de l'enfant passe de « plus loin » à « plus près » que

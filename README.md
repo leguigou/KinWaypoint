@@ -25,6 +25,8 @@ Un serveur **Traccar** collecte, stocke et déclenche les alertes.
 ## Fonctionnalités
 
 ### Carte et suivi
+- **Tracés** : bouton en haut de la carte pour afficher ou masquer le tracé
+  du jour (rempli de couleur quand il est affiché) ; choix mémorisé.
 - **Vue satellite** : bouton plan / satellite en haut à droite de la carte,
   photos aériennes de l'IGN (gratuites, France entière, mention « © IGN »),
   noms de rues gardés par-dessus ; le choix est mémorisé.
@@ -178,9 +180,15 @@ Un serveur **Traccar** collecte, stocke et déclenche les alertes.
   compteur « N sur N en ligne », bilan de la semaine, historique, liste des
   notifications (et pastille de la cloche), lieux, bandeaux de proximité,
   réglages de fréquence, de pas et de couleurs ; la ligne Famille indique
-  « 3 membres · 1 désactivé ». Son téléphone continue d'envoyer sa position.
-  Un SOS n'est jamais masqué. Les notifications envoyées par le serveur
-  (Traccar) sur le téléphone ne sont pas filtrées par l'appli.
+  « 3 membres · 1 désactivé ».
+  **Son téléphone se met en sommeil** : plus rien ne part (ni position, ni pas,
+  ni alertes) ; il vérifie environ toutes les 15 min (au rythme permis par
+  Android) s'il a été réactivé, et tout de suite quand un parent touche
+  l'interrupteur (réveil Firebase). Son accueil affiche « En sommeil ». Les
+  alertes du serveur (sauf SOS) ne visent plus son appareil (pas de « pas de
+  nouvelles »). **Le bouton SOS marche toujours** : il réveille le téléphone
+  pour 2 h et l'alerte s'affiche partout. Il faut que le téléphone ait l'accès
+  famille (QR code récent), sinon il ne peut pas lire qu'il est désactivé.
 - **Check-up du téléphone** (Paramètres, en tête) : connexion au serveur,
   notifications autorisées, téléphone inscrit aux alertes, alerte SOS active,
   et, si la position est partagée, suivi actif et autorisations.

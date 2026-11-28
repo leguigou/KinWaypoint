@@ -127,6 +127,8 @@ demande pas de mise à jour. En cas de doute, mettre à jour.
 - Accueil parent : décor dans `HomeDecor.kt` (`HomeBackdrop`, `RoundIconButton`,
   `TitleUnderline`, `MapHeroCard`, `WeeklyCard`, `MembersHeader`) ; couleurs
   tirées du thème pour rester lisible en mode sombre.
+- Tracés sur la carte : bouton bascule `Timeline` (`RoundIconButton(active = …)`,
+  rempli quand actif), préférence `traces` du fichier `map` ; coupé = aucun tracé.
 - Vue satellite : calque raster `SATELLITE_LAYER` (orthophotos IGN,
   Géoplateforme WMTS, sans clé) ajouté par `prepareLayers` sous le premier
   calque de texte du fond, masqué par défaut ; `KinMapState.satellite` /
@@ -223,8 +225,16 @@ demande pas de mise à jour. En cas de doute, mettre à jour.
     Gardent la liste complète : le suivi, les réglages d'ensemble (économie,
     vitesse, SMS, partage), les lieux enregistrés (`savePlace`) et la carte
     « Membres affichés » (pour le réactiver). Un SOS (en cours ou dans la
-    liste des notifications) n'est jamais masqué. Les notifications Firebase
-    envoyées par Traccar ne passent pas par ce filtre.
+    liste des notifications) n'est jamais masqué.
+    **Sommeil** (`service/Sleep.kt`) : `RemoteActions` lit `kwHidden` de son
+    propre appareil, passe en sommeil (`Sleep.set`) et arrête le service ;
+    `TrackingService.start/ping/reload` ne font rien en sommeil, sauf `sos()`
+    (`Sleep.wakeForSos` : éveillé 2 h). En sommeil, seul `TrackingWatchdog`
+    relit l'état (`RemoteActions.check(force)`), plus le réveil Firebase envoyé
+    par l'interrupteur (`locateNow`). Côté serveur, `syncAlertDevices` passe
+    les règles `kwRule` (sauf SOS) en `always = false` + liens vers les seuls
+    appareils affichés tant qu'un membre est désactivé (sinon « pas de
+    nouvelles » partirait). Check-up : en sommeil = normal, pas « à corriger ».
 18. **SOS** : envoyé en `alarm=sos` (minuscules, comme `Position.ALARM_SOS`
     de Traccar et le modèle `alarm.vm`) ; en interne la file garde « SOS ».
     La règle de notification `AlertRule.SOS` est créée d'office par chaque

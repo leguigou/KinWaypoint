@@ -503,6 +503,16 @@ fun ParentHomeScreen(
         }
     }
 
+    // Membres désactivés : leurs téléphones dorment, les alertes du serveur (sauf SOS) ne les visent plus.
+    // Aussi relancé quand un membre est ajouté, pour qu'il soit lié aux règles.
+    LaunchedEffect(members.map { it.id to it.hidden }) {
+        if (members.isEmpty()) return@LaunchedEffect
+        withContext(Dispatchers.IO) {
+            runCatching { api.syncAlertDevices(config.token, members.filter { !it.hidden }.map { it.id }, members.filter { it.hidden }.map { it.id }) }
+                .onFailure { android.util.Log.w("KinWaypoint", "alertes des membres désactivés : ${it.message}") }
+        }
+    }
+
     LaunchedEffect(members.filter { !it.isParent }.map { it.id }, places.map { it.id }, proximityConfig, ownDeviceId) {
         if (members.isEmpty()) return@LaunchedEffect
         withContext(Dispatchers.IO) {

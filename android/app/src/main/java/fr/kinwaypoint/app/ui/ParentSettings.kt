@@ -153,6 +153,7 @@ fun ParentSettingsScreen(
     proximity: fr.kinwaypoint.app.ui.ProximityConfig = fr.kinwaypoint.app.ui.ProximityConfig(),
     onProximityChange: (fr.kinwaypoint.app.ui.ProximityConfig) -> Unit = {},
 ) {
+    val asleep = rememberAsleep()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val ownDeviceId by repository.ownDeviceId.collectAsState(initial = 0L)
@@ -286,8 +287,12 @@ fun ParentSettingsScreen(
                     add(
                         CheckItem(
                             Icons.Default.MyLocation, "Partage de ma position actif",
-                            if (status.running) "Ta position part en arrière-plan." else "Le suivi de ce téléphone est arrêté.",
-                            ok = status.running, fixLabel = "Démarrer", fix = { fr.kinwaypoint.app.service.TrackingService.start(context) },
+                            when {
+                                asleep -> "En sommeil : ce téléphone est désactivé (Paramètres → Famille)."
+                                status.running -> "Ta position part en arrière-plan."
+                                else -> "Le suivi de ce téléphone est arrêté."
+                            },
+                            ok = asleep || status.running, fixLabel = "Démarrer", fix = { fr.kinwaypoint.app.service.TrackingService.start(context) },
                         ),
                     )
                     addAll(permissionChecks(permissions, actions, withListen = false).filter { it.title != "Notifications" && it.title != "SMS de secours" })
@@ -529,9 +534,9 @@ fun ParentSettingsScreen(
                     Text("Membres affichés", style = MaterialTheme.typography.titleMedium)
                 }
                 Text(
-                    "Désactive un membre pour le retirer provisoirement de tous les affichages (accueil, carte, bilan, " +
-                        "historique, notifications), pour toute la famille. Son téléphone continue d'envoyer sa position ; " +
-                        "un SOS le fait toujours réapparaître.",
+                    "Désactive un membre pour le mettre en sommeil : il disparaît de tous les affichages et son téléphone " +
+                        "n'envoie plus rien (ni position, ni pas, ni alertes). Il vérifie de temps en temps s'il a été réactivé. " +
+                        "Le bouton SOS marche toujours et le fait réapparaître.",
                     style = MaterialTheme.typography.bodySmall,
                     color = Muted,
                 )
@@ -551,7 +556,12 @@ fun ParentSettingsScreen(
                             enabled = !busy,
                             onCheckedChange = { on ->
                                 launchOp {
-                                    withContext(Dispatchers.IO) { api.setHidden(config.token, m.id, hidden = !on) }
+                                    withContext(Dispatchers.IO) {
+                                        api.setHidden(config.token, m.id, hidden = !on)
+                                        // Réveil Firebase : le téléphone relit aussitôt son état (sommeil ou reprise)
+                                        // au lieu d'attendre son prochain contrôle (jusqu'à ~15 min ou plus).
+                                        runCatching { api.locateNow(config.token, m.id) }
+                                    }
                                     onMembersChanged()
                                 }
                             },

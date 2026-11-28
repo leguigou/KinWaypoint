@@ -119,6 +119,8 @@ class TrackingService : Service(), LocationListener {
         internal fun moveRadius(accuracy: Float) = 200f + accuracy.coerceIn(0f, 300f)
 
         fun start(context: Context) {
+            // En sommeil (membre désactivé) : rien ne démarre, sauf un SOS (voir sos()).
+            if (Sleep.isAsleep(context)) return
             val intent = Intent(context, TrackingService::class.java).setAction(ACTION_START)
             ContextCompat.startForegroundService(context, intent)
         }
@@ -139,6 +141,7 @@ class TrackingService : Service(), LocationListener {
         fun checkIn(context: Context) = deliver(context, ACTION_CHECKIN)
 
         private fun deliver(context: Context, action: String) {
+            if (Sleep.isAsleep(context)) return
             val intent = Intent(context, TrackingService::class.java).setAction(action)
             // Service déjà au premier plan : simple startService (autorisé depuis l'arrière-plan).
             runCatching {
@@ -528,6 +531,17 @@ class TrackingService : Service(), LocationListener {
             }
         } catch (e: Exception) {
             Log.e(TAG, "démarrage au premier plan refusé", e)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        // Membre désactivé : le téléphone dort (redémarrage d'Android, démarrage au boot…).
+        // Un SOS le réveille toujours.
+        if (intent?.action == ACTION_SOS) {
+            Sleep.wakeForSos(this)
+        } else if (Sleep.isAsleep(this)) {
+            Log.i(TAG, "téléphone en sommeil (membre désactivé) : suivi non démarré")
+            androidx.core.app.ServiceCompat.stopForeground(this, androidx.core.app.ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }

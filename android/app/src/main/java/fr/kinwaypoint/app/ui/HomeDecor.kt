@@ -77,16 +77,24 @@ fun HomeBackdrop(content: @Composable BoxScope.() -> Unit) {
 
 /** Bouton rond de l'en-tête : pastille claire avec ombre douce, pictogramme dans la couleur de l'appli. */
 @Composable
-fun RoundIconButton(icon: ImageVector, description: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun RoundIconButton(
+    icon: ImageVector,
+    description: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    /** Bouton bascule : rempli de la couleur principale quand l'option est activée. */
+    active: Boolean = false,
+) {
+    val primary = MaterialTheme.colorScheme.primary
     Box(
         modifier.size(48.dp)
-            .shadow(6.dp, CircleShape, ambientColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f), spotColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f))
+            .shadow(6.dp, CircleShape, ambientColor = primary.copy(alpha = 0.25f), spotColor = primary.copy(alpha = 0.25f))
             .clip(CircleShape)
-            .background(AppTheme.colors.card)
+            .background(if (active) primary else AppTheme.colors.card)
             .clickable(onClickLabel = description, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = description, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
+        Icon(icon, contentDescription = description, tint = if (active) MaterialTheme.colorScheme.onPrimary else primary, modifier = Modifier.size(24.dp))
     }
 }
 

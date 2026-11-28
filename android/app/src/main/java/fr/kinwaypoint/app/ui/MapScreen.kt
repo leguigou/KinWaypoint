@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Satellite
+import androidx.compose.material.icons.filled.Timeline
 import androidx.compose.material.icons.filled.Eco
 import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.filled.DirectionsCar
@@ -293,7 +294,11 @@ fun FamilyMapScreen(
     }
 
     // Points, avatars et tracés.
-    LaunchedEffect(state.style, entries, selectedId, markerKey, mapTraces) {
+    // Tracés affichés ou non (bouton en haut) : choix mémorisé sur le téléphone, comme le satellite.
+    var showTraces by remember {
+        mutableStateOf(context.getSharedPreferences("map", android.content.Context.MODE_PRIVATE).getBoolean("traces", true))
+    }
+    LaunchedEffect(state.style, entries, selectedId, markerKey, mapTraces, showTraces) {
         val st = state.style ?: return@LaunchedEffect
         val features = entries.map { e ->
             Feature.fromGeometry(Point.fromLngLat(e.longitude, e.latitude)).apply {
@@ -306,7 +311,8 @@ fun FamilyMapScreen(
         }
         st.safely { getSourceAs<GeoJsonSource>(FAMILY_SOURCE)?.setGeoJson(FeatureCollection.fromFeatures(features)) }
         // Seul le tracé de la fiche affichée : plusieurs tracés superposés devenaient illisibles.
-        st.setTraces(mapTraces.filterKeys { it == selectedId }, colors)
+        // Bouton « Tracés » coupé : aucun tracé.
+        st.setTraces(if (showTraces) mapTraces.filterKeys { it == selectedId } else emptyMap(), colors)
     }
 
     LaunchedEffect(state.map) {
@@ -371,6 +377,18 @@ fun FamilyMapScreen(
                 if (state.satellite) "Vue plan" else "Vue satellite",
                 onClick = { state.toggleSatellite(context) },
             )
+            // Tracés : bouton bascule, plein quand ils sont affichés (seulement s'il y en a, pas côté enfant).
+            if (traces.isNotEmpty()) {
+                RoundIconButton(
+                    Icons.Default.Timeline,
+                    if (showTraces) "Masquer les tracés" else "Afficher les tracés",
+                    active = showTraces,
+                    onClick = {
+                        showTraces = !showTraces
+                        context.getSharedPreferences("map", android.content.Context.MODE_PRIVATE).edit().putBoolean("traces", showTraces).apply()
+                    },
+                )
+            }
             if (onOpenHistory != null) {
                 RoundIconButton(Icons.Default.History, "Historique", onClick = onOpenHistory)
             }

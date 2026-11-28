@@ -25,7 +25,10 @@ object RemoteActions {
     private const val MAX_AGE_MS = 3 * 60_000L
     @Volatile private var lastCheck = 0L
 
-    /** À appeler au réveil Firebase (force = true) et après chaque envoi de position. */
+    /**
+     * À appeler au réveil Firebase (force = true), après chaque envoi de position et,
+     * en sommeil, par le chien de garde (seule façon de savoir qu'on a été réactivé).
+     */
     suspend fun check(context: Context, force: Boolean = false) {
         val now = System.currentTimeMillis()
         if (!force && now - lastCheck < 60_000L) return
@@ -47,6 +50,25 @@ object RemoteActions {
 
         // SMS de secours : numéros des parents et prénom, gardés pour un SOS sans Internet.
         SosSms.remember(context.applicationContext, device.optString("name"), attrs.optString("kwSosPhones"))
+
+        // Membre désactivé par un parent : le téléphone se met en sommeil et n'émet plus
+        // rien (sauf un SOS). Réactivé : le suivi repart. Juste après un SOS, on reste éveillé.
+        val app = context.applicationContext
+        val shouldSleep = attrs.optBoolean("kwHidden", false) && !Sleep.sosRecently(app)
+        if (shouldSleep != Sleep.isAsleep(app)) {
+            Sleep.set(app, shouldSleep)
+            if (shouldSleep) {
+                Log.i(TAG, "membre désactivé par un parent : mise en sommeil")
+                TrackingService.stop(app)
+            } else {
+                Log.i(TAG, "membre réactivé par un parent : reprise du suivi")
+                val cfg = repository.config.first()
+                if (cfg.enabled && cfg.isValid) runCatching { TrackingService.start(app) }
+                    .onFailure { Log.w(TAG, "reprise du suivi refusée par Android", it) }
+            }
+        }
+        // En sommeil : aucune autre demande (sonnerie, écoute, cadences) n'est traitée.
+        if (shouldSleep) return
 
         // Cadences réglées par un parent (kwIntNormal / kwIntMoving / kwIntStill).
         val normal = attrs.optInt("kwIntNormal", 0)

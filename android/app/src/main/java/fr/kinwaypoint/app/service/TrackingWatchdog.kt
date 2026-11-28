@@ -42,7 +42,7 @@ class TrackingWatchdog(context: Context, params: WorkerParameters) : CoroutineWo
         private const val PERIODIC = "kw-tracking-watchdog"
         private const val SOON = "kw-tracking-restart"
 
-        /** Planifie le contrôle périodique (sans effet s'il l'est déjà). */
+        /** Planifie le contrôle périodique (sans effet s'il l'est déjà ; il continue en sommeil). */
         fun schedule(context: Context) {
             val request = PeriodicWorkRequestBuilder<TrackingWatchdog>(15, TimeUnit.MINUTES).build()
             WorkManager.getInstance(context)
@@ -56,6 +56,12 @@ class TrackingWatchdog(context: Context, params: WorkerParameters) : CoroutineWo
         }
 
         suspend fun restartIfNeeded(context: Context) {
+            // En sommeil (membre désactivé) : seulement vérifier si un parent l'a réactivé.
+            // RemoteActions relance alors le suivi lui-même.
+            if (Sleep.isAsleep(context)) {
+                RemoteActions.check(context, force = true)
+                return
+            }
             if (TrackingStatus.state.value.running) return
             val repository = SettingsRepository(context)
             val config = repository.snapshot()
