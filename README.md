@@ -198,6 +198,10 @@ Un serveur **Traccar** collecte, stocke et déclenche les alertes.
   famille (QR code récent), sinon il ne peut pas lire qu'il est désactivé.
   Cet accès (valable un an) est renouvelé automatiquement par l'appli d'un
   parent administrateur ; s'il expire, le check-up de l'enfant le signale.
+- **Synchro légère** : à l'ouverture de l'accueil, l'appli ne renvoie plus
+  tous les réglages de la famille au serveur ; elle lit ce qui existe et
+  n'envoie que ce qui manque, et seulement si la famille ou les lieux ont
+  changé (ou toutes les 6 h au plus).
 - **SOS jamais perdu** : une alerte en attente d'envoi n'est jamais
   abandonnée, même si le serveur est en panne plusieurs heures. Le bandeau
   SOS est tout en haut de l'accueil des parents, et le bouton SOS juste sous

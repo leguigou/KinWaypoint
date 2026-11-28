@@ -513,36 +513,45 @@ fun ParentHomeScreen(
         }
     }
 
-    LaunchedEffect(members.filter { !it.isParent }.map { it.id }, places.map { it.id }, proximityConfig, ownDeviceId) {
+    // Synchro de la famille sur le serveur (liens entre comptes, appareils et lieux).
+    // Économe : elle ne repart que si la famille ou les lieux ont changé, ou au plus toutes
+    // les 6 h (rattrape un changement fait ailleurs), et n'envoie que ce qui manque.
+    val syncSignature = listOf(
+        config.token.hashCode(),
+        members.map { "${it.id}:${it.isParent}:${it.ghost}:${it.hidden}" },
+        places.map { "${it.id}:${it.alerts}:${it.childIds}" },
+        proximityConfig,
+        ownDeviceId,
+    ).toString().hashCode()
+    LaunchedEffect(syncSignature) {
         if (members.isEmpty()) return@LaunchedEffect
+        val syncPrefs = context.getSharedPreferences("home_sync", android.content.Context.MODE_PRIVATE)
+        val fresh = System.currentTimeMillis() - syncPrefs.getLong("at", 0L) < 6 * 3600 * 1000L
+        if (syncPrefs.getInt("signature", 0) == syncSignature && fresh) return@LaunchedEffect
         withContext(Dispatchers.IO) {
+            val children = members.filter { !it.isParent && it.id != ownDeviceId }.map { it.id }
+            // Tous les appareils en une requête, partagés par les réglages qui lisent leurs attributs.
+            val devices = runCatching { api.devicesById(config.token) }.getOrNull()
             // Alerte de proximité : un enfant ajouté après coup est lié lui aussi.
             if (proximityConfig.enabled && ownDeviceId != 0L) {
-                val children = members.filter { !it.isParent && it.id != ownDeviceId }.map { it.id }
-                runCatching { api.setProximity(config.token, children, ownDeviceId, proximityConfig.radiusMeters) }
+                runCatching { api.setProximity(config.token, children, ownDeviceId, proximityConfig.radiusMeters, devices) }
             }
             runCatching { api.shareChildrenWithEachOther(config.token, members) }
             // Accès famille des enfants renouvelé avant expiration (sinon, au bout d'un an, plus
             // de sonnerie, d'écoute ni de réveil après une mise en sommeil). Administrateur seulement.
             runCatching {
-                childViewerToken(repository, config)?.let { viewer ->
-                    api.shareViewerToken(config.token, members.filter { !it.isParent && it.id != ownDeviceId }.map { it.id }, viewer)
-                }
+                childViewerToken(repository, config)?.let { viewer -> api.shareViewerToken(config.token, children, viewer, devices) }
             }
             // SMS de secours : le numéro de ce parent est inscrit sur chaque téléphone d'enfant.
-            runCatching { api.shareSosPhone(config.token, members.filter { !it.isParent && it.id != ownDeviceId }.map { it.id }) }
+            runCatching { api.shareSosPhone(config.token, children, devices) }
             // Les autres parents voient toute la famille (appareils hors mode fantôme, et lieux).
             runCatching { api.shareFamilyWithParents(config.token, members.filter { !it.ghost }.map { it.id }, places.map { it.id }) }
-            // Chaque lieu s'applique à tous les appareils (y compris un enfant ajouté après le lieu).
-            places.filter { it.alerts }.forEach { place ->
-                // Un parent en mode fantôme n'est rattaché à aucun lieu (ses arrivées trahiraient sa position).
-                val all = members.filter { !it.ghost }.map { it.id }
-                val targets = place.targets(all)
-                runCatching { api.linkPlace(config.token, place.id, targets) }
-                if (targets.size < all.size) runCatching { api.unlinkPlace(config.token, place.id, all - targets.toSet()) }
-            }
+            // Chaque lieu à alertes rattaché aux bons appareils (un parent en mode fantôme à aucun :
+            // ses arrivées trahiraient sa position).
+            runCatching { api.syncPlaceLinks(config.token, places, members.filter { !it.ghost }.map { it.id }) }
             // Les lieux apparaissent aussi sur la carte des enfants.
             runCatching { api.sharePlacesWithChildren(config.token, places.map { it.id }) }
+            syncPrefs.edit().putInt("signature", syncSignature).putLong("at", System.currentTimeMillis()).apply()
         }
     }
 

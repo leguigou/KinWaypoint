@@ -325,6 +325,17 @@ demande pas de mise à jour. En cas de doute, mettre à jour.
     coupure) n'écarte jamais rien, et une ligne avec `alarm` (SOS, bien
     arrivé) n'est JAMAIS supprimée.
 
+27. **Synchro de l'accueil parent** (liens comptes / appareils / lieux) :
+    relancée seulement si sa signature change (membres, mode fantôme, lieux,
+    proximité, compte) ou après 6 h (préférences `home_sync`). Toujours
+    « lire puis n'envoyer que ce qui manque » : `linkedIds` (GET
+    `api/devices|geofences|notifications?userId=|deviceId=`), `permission`,
+    `devicesById` (un seul GET d'appareils, objets modifiés EN PLACE avant
+    chaque PUT complet pour ne pas s'écraser entre réglages), `syncPlaceLinks`.
+    Si une lecture échoue (compte non administrateur…), on envoie tout comme
+    avant : un lien déjà présent est sans effet. Ne jamais remettre un envoi
+    systématique par appareil × lieu × parent à chaque ouverture.
+
 ## Git
 
 - Travailler sur la branche indiquée par la session ; ne jamais réécrire

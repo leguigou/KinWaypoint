@@ -587,13 +587,11 @@ class TraccarApi(baseUrl: String) {
             }
             .forEach { parent ->
                 val userId = parent.getLong("id")
-                fun link(key: String, id: Long) {
-                    val body = JSONObject().put("userId", userId).put(key, id).toString()
-                        .toRequestBody("application/json".toMediaType())
-                    runCatching { authorized(token, Request.Builder().url(url("api/permissions")).post(body)).close() }
-                }
-                deviceIds.forEach { link("deviceId", it) }
-                placeIds.forEach { link("geofenceId", it) }
+                // Ce que ce parent voit déjà : seuls les liens manquants partent.
+                val haveDevices = linkedIds(token, "api/devices", "userId", userId).orEmpty()
+                val havePlaces = linkedIds(token, "api/geofences", "userId", userId).orEmpty()
+                deviceIds.filter { it !in haveDevices }.forEach { permission(token, JSONObject().put("userId", userId).put("deviceId", it), add = true) }
+                placeIds.filter { it !in havePlaces }.forEach { permission(token, JSONObject().put("userId", userId).put("geofenceId", it), add = true) }
             }
     }
 
@@ -643,7 +641,63 @@ class TraccarApi(baseUrl: String) {
      * lecteur. Les appareils des parents ne sont pas touchés (mode fantôme respecté).
      */
     fun shareChildrenWithEachOther(token: String, members: List<Member>) {
-        members.filter { !it.isParent }.forEach { setVisibleToChildren(token, it.id, visible = true) }
+        val viewerId = ensureChildViewer(token)
+        // Liens déjà présents lus en une requête : on n'envoie que ceux qui manquent
+        // (avant : une recherche du compte + un lien par enfant, à chaque ouverture).
+        val have = linkedIds(token, "api/devices", "userId", viewerId).orEmpty()
+        members.filter { !it.isParent && it.id !in have }.forEach {
+            permission(token, JSONObject().put("userId", viewerId).put("deviceId", it.id), add = true)
+        }
+    }
+
+    // --- Synchro économe : lire ce qui existe, n'envoyer que ce qui manque ------------
+
+    /**
+     * Ids des objets (appareils, lieux, règles) liés à un compte ou à un appareil,
+     * ex. linkedIds("api/geofences", "deviceId", 12). null si la lecture échoue :
+     * l'appelant envoie alors tout, comme avant (un lien déjà présent est sans effet).
+     */
+    private fun linkedIds(token: String, path: String, key: String, value: Long): Set<Long>? = runCatching {
+        val array = getArray(token, url(path).newBuilder().addQueryParameter(key, value.toString()).build())
+        (0 until array.length()).map { array.getJSONObject(it).getLong("id") }.toSet()
+    }.getOrNull()
+
+    /** Ajoute (POST) ou retire (DELETE) un lien ; true si l'état voulu est atteint (400 = déjà fait). */
+    private fun permission(token: String, body: JSONObject, add: Boolean): Boolean = runCatching {
+        val payload = body.toString().toRequestBody("application/json".toMediaType())
+        val request = Request.Builder().url(url("api/permissions")).let { if (add) it.post(payload) else it.delete(payload) }
+        authorized(token, request).use { it.isSuccessful || it.code == 400 }
+    }.getOrDefault(false)
+
+    /**
+     * Tous les appareils (objets complets, attributs compris) en une seule requête, pour
+     * la synchro de l'accueil : évite un GET par appareil et par réglage. Les fonctions
+     * qui reçoivent ce cache modifient l'objet en place avant leur PUT complet, pour que
+     * la suivante parte bien de la dernière version (pas d'écrasement entre elles).
+     */
+    fun devicesById(token: String): MutableMap<Long, JSONObject> {
+        val array = getArray(token, url("api/devices"))
+        return (0 until array.length()).map { array.getJSONObject(it) }.associateBy { it.getLong("id") }.toMutableMap()
+    }
+
+    /**
+     * Lieux à alertes : chaque appareil n'est rattaché qu'aux lieux qui le concernent.
+     * Une lecture par appareil (lieux déjà liés), puis seulement les liens à ajouter ou
+     * à retirer (avant : un envoi par lieu et par appareil, à chaque ouverture).
+     */
+    fun syncPlaceLinks(token: String, places: List<Place>, deviceIds: List<Long>) {
+        val alertPlaces = places.filter { it.alerts }
+        if (alertPlaces.isEmpty()) return
+        deviceIds.forEach { deviceId ->
+            val have = linkedIds(token, "api/geofences", "deviceId", deviceId)
+            alertPlaces.forEach { place ->
+                val wanted = deviceId in place.targets(deviceIds)
+                val linked = have?.contains(place.id)
+                val body = JSONObject().put("deviceId", deviceId).put("geofenceId", place.id)
+                if (wanted && linked != true) permission(token, body, add = true)
+                if (!wanted && linked != false) permission(token, body, add = false)
+            }
+        }
     }
 
     // --- Lieux (zones Traccar) --------------------------------------------------------
@@ -909,6 +963,9 @@ class TraccarApi(baseUrl: String) {
         val array = runCatching { getArray(token, url("api/notifications").newBuilder().addQueryParameter("all", "true").build()) }
             .getOrElse { getArray(token, url("api/notifications")) }
         val always = hiddenIds.isEmpty()
+        // Règles déjà liées à chaque appareil affiché (une lecture par appareil) : seuls les
+        // liens manquants partent (avant : un envoi par règle et par appareil).
+        val linkedRules = if (always) emptyMap() else visibleIds.associateWith { linkedIds(token, "api/notifications", "deviceId", it) }
         for (i in 0 until array.length()) {
             val rule = array.getJSONObject(i)
             val key = rule.optJSONObject("attributes")?.optString("kwRule").orEmpty()
@@ -920,7 +977,7 @@ class TraccarApi(baseUrl: String) {
                 // Liens d'abord, et vérifiés : si un seul échoue, la règle reste « tous les
                 // appareils » (un « pas de nouvelles » de trop vaut mieux qu'aucune alerte).
                 val linked = visibleIds.all { d ->
-                    runCatching {
+                    linkedRules[d]?.contains(id) == true || runCatching {
                         authorized(token, Request.Builder().url(url("api/permissions")).post(permission(d))).use { r ->
                             // 400 : lien déjà présent.
                             r.isSuccessful || r.code == 400
@@ -945,10 +1002,17 @@ class TraccarApi(baseUrl: String) {
      * cette distance, Traccar crée un événement proximityEnter → notification
      * Firebase, même appli fermée. meters = 0 : désactivé.
      */
-    fun setProximity(token: String, childIds: List<Long>, parentDeviceId: Long, meters: Int) {
+    fun setProximity(token: String, childIds: List<Long>, parentDeviceId: Long, meters: Int, cache: MutableMap<Long, JSONObject>? = null) {
         childIds.forEach { child ->
-            updateAttributes(token, child) { attrs ->
-                if (meters > 0) attrs.put("proximityEnterDistance", meters.toDouble()) else attrs.remove("proximityEnterDistance")
+            val device = cache?.get(child) ?: getObject(token, url("api/devices/$child"))
+            val attrs = device.optJSONObject("attributes") ?: JSONObject()
+            val current = if (attrs.has("proximityEnterDistance")) attrs.optDouble("proximityEnterDistance") else null
+            val wanted = meters.takeIf { it > 0 }?.toDouble()
+            // Distance déjà la bonne : pas de réécriture complète de l'appareil.
+            if (current != wanted) {
+                if (wanted != null) attrs.put("proximityEnterDistance", wanted) else attrs.remove("proximityEnterDistance")
+                device.put("attributes", attrs)
+                putObject(token, url("api/devices/$child"), device.toString())
             }
             if (meters > 0) {
                 val body = JSONObject().put("deviceId", child).put("linkedDeviceId", parentDeviceId).toString()
@@ -1014,9 +1078,9 @@ class TraccarApi(baseUrl: String) {
      * suivante (RemoteActions), tant que l'ancien marche encore. C'est le même jeton que
      * celui déjà présent sur chaque téléphone d'enfant : rien de nouveau n'est exposé.
      */
-    fun shareViewerToken(token: String, childIds: List<Long>, viewerToken: String) {
+    fun shareViewerToken(token: String, childIds: List<Long>, viewerToken: String, cache: MutableMap<Long, JSONObject>? = null) {
         childIds.forEach { id ->
-            val device = getObject(token, url("api/devices/$id"))
+            val device = cache?.get(id) ?: getObject(token, url("api/devices/$id"))
             val attrs = device.optJSONObject("attributes") ?: JSONObject()
             // Déjà à jour : pas de réécriture (PUT complet) à chaque ouverture de l'accueil.
             if (attrs.optString("kwViewer") == viewerToken) return@forEach
@@ -1026,24 +1090,20 @@ class TraccarApi(baseUrl: String) {
         }
     }
 
-    fun shareSosPhone(token: String, childIds: List<Long>) {
+    fun shareSosPhone(token: String, childIds: List<Long>, cache: MutableMap<Long, JSONObject>? = null) {
         val user = ownUser(token)
         val userId = user.getLong("id").toString()
         val phone = user.optJSONObject("attributes")?.optString("kwPhone").orEmpty()
         childIds.forEach { child ->
-            val current = runCatching {
-                authorized(token, Request.Builder().url(url("api/devices/$child")).get()).use { response ->
-                    check(response)
-                    JSONObject(response.body?.string().orEmpty()).optJSONObject("attributes")?.optString("kwSosPhones")
-                }
-            }.getOrNull().orEmpty()
-            val map = runCatching { JSONObject(current) }.getOrDefault(JSONObject())
+            val device = cache?.get(child) ?: runCatching { getObject(token, url("api/devices/$child")) }.getOrNull() ?: return@forEach
+            val attrs = device.optJSONObject("attributes") ?: JSONObject()
+            val map = runCatching { JSONObject(attrs.optString("kwSosPhones")) }.getOrDefault(JSONObject())
             val wanted = phone.takeIf { it.isNotBlank() }
             if (map.optString(userId).ifBlank { null } == wanted) return@forEach // déjà à jour
             if (wanted == null) map.remove(userId) else map.put(userId, wanted)
-            updateAttributes(token, child) { attrs ->
-                if (map.length() == 0) attrs.remove("kwSosPhones") else attrs.put("kwSosPhones", map.toString())
-            }
+            if (map.length() == 0) attrs.remove("kwSosPhones") else attrs.put("kwSosPhones", map.toString())
+            device.put("attributes", attrs)
+            putObject(token, url("api/devices/$child"), device.toString())
         }
     }
 
@@ -1057,10 +1117,9 @@ class TraccarApi(baseUrl: String) {
     /** Les lieux sont visibles des enfants (carte en lecture seule). */
     fun sharePlacesWithChildren(token: String, placeIds: List<Long>) {
         val viewerId = runCatching { ensureChildViewer(token) }.getOrNull() ?: return
-        placeIds.forEach { placeId ->
-            val body = JSONObject().put("userId", viewerId).put("geofenceId", placeId).toString()
-                .toRequestBody("application/json".toMediaType())
-            runCatching { authorized(token, Request.Builder().url(url("api/permissions")).post(body)).close() }
+        val have = linkedIds(token, "api/geofences", "userId", viewerId).orEmpty()
+        placeIds.filter { it !in have }.forEach { placeId ->
+            permission(token, JSONObject().put("userId", viewerId).put("geofenceId", placeId), add = true)
         }
     }
 
