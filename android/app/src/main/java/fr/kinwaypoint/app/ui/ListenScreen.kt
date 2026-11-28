@@ -104,7 +104,7 @@ fun ListenScreen(api: TraccarApi, token: String, member: Member, photo: Bitmap?,
     LaunchedEffect(Unit) {
         val relay = AudioRelay.relayUrl()
         if (relay == null) {
-            set(ListenPhase.Ended("Le serveur d'écoute n'est pas configuré (voir docs/ECOUTE-DIRECTE.md)."))
+            set(ListenPhase.Ended("L'écoute en direct n'est pas encore installée sur le serveur familial."))
             return@LaunchedEffect
         }
         runCatching { track?.play() }

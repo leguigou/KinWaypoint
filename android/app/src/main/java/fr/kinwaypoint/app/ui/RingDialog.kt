@@ -28,7 +28,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -89,7 +88,7 @@ fun RingDialog(member: Member, photo: Bitmap?, api: TraccarApi, token: String, o
         scope.launch {
             withContext(Dispatchers.IO) { runCatching { api.ring(token, member.id) } }
                 .onSuccess { ok -> instant = ok; sentAt = System.currentTimeMillis(); state = RingState.RINGING }
-                .onFailure { error = it.message ?: "Impossible de faire sonner"; state = RingState.IDLE }
+                .onFailure { error = friendlyError(it, "Impossible de faire sonner"); state = RingState.IDLE }
         }
     }
 
@@ -99,12 +98,12 @@ fun RingDialog(member: Member, photo: Bitmap?, api: TraccarApi, token: String, o
         scope.launch {
             withContext(Dispatchers.IO) { runCatching { api.stopRing(token, member.id) } }
                 .onSuccess { state = RingState.STOPPED }
-                .onFailure { error = it.message ?: "Impossible d'arrêter la sonnerie"; state = RingState.RINGING }
+                .onFailure { error = friendlyError(it, "Impossible d'arrêter la sonnerie"); state = RingState.RINGING }
         }
     }
 
     val ringing = state == RingState.RINGING || state == RingState.STOPPING
-    val accent = if (ringing) Warning else MaterialTheme.colorScheme.primary
+    val accent = if (ringing) AppTheme.colors.warningStrong else MaterialTheme.colorScheme.primary
 
     Dialog(onDismissRequest = { if (state != RingState.SENDING && state != RingState.STOPPING) onDismiss() }) {
         Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 6.dp) {
@@ -214,7 +213,7 @@ fun RingDialog(member: Member, photo: Bitmap?, api: TraccarApi, token: String, o
                         enabled = state != RingState.SENDING,
                         modifier = Modifier.fillMaxWidth().height(56.dp),
                         shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(containerColor = Warning, contentColor = Color.White),
+                        colors = ButtonDefaults.buttonColors(containerColor = AppTheme.colors.warningStrong, contentColor = Color.White),
                     ) {
                         if (state == RingState.SENDING) {
                             CircularProgressIndicator(Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
@@ -225,15 +224,12 @@ fun RingDialog(member: Member, photo: Bitmap?, api: TraccarApi, token: String, o
                         Text(if (state == RingState.IDLE) "Faire sonner" else "Faire sonner à nouveau", fontWeight = FontWeight.SemiBold)
                     }
                     // Une sonnerie lancée plus tôt (fenêtre fermée entre-temps) peut encore être arrêtée.
+                    // En simple lien discret : au repos, rien ne sonne, un 2e gros bouton prêtait à confusion.
                     if (state == RingState.IDLE || state == RingState.ENDED) {
-                        OutlinedButton(
-                            onClick = { stop() },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = CircleShape,
-                        ) {
-                            Icon(Icons.Default.NotificationsOff, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.size(8.dp))
-                            Text("Couper la sonnerie", maxLines = 1)
+                        TextButton(onClick = { stop() }) {
+                            Icon(Icons.Default.NotificationsOff, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.size(6.dp))
+                            Text("Arrêter une sonnerie déjà lancée", maxLines = 1, style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }

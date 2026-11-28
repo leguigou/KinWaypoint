@@ -22,6 +22,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.ui.draw.alpha
+import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
+import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Balance
 import androidx.compose.material.icons.filled.Eco
@@ -129,7 +136,7 @@ suspend fun enableParentSharing(
 }
 
 /** Paramètres de l'espace parent. */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun ParentSettingsScreen(
     repository: SettingsRepository,
@@ -165,6 +172,7 @@ fun ParentSettingsScreen(
     val ghostPref by repository.ghostMode.collectAsState(initial = null)
     var busy by remember { mutableStateOf(false) }
     var colorFor by remember { mutableStateOf<Member?>(null) }
+    var memberSheetFor by remember { mutableStateOf<Member?>(null) }
     var customColorFor by remember { mutableStateOf<Member?>(null) }
     var goalFor by remember { mutableStateOf<Member?>(null) }
     var addingParent by remember { mutableStateOf(false) }
@@ -211,7 +219,7 @@ fun ParentSettingsScreen(
         busy = true
         scope.launch {
             runCatching { block() }.onFailure {
-                Toast.makeText(context, it.message ?: "Opération impossible", Toast.LENGTH_LONG).show()
+                Toast.makeText(context, friendlyError(it, "Opération impossible"), Toast.LENGTH_LONG).show()
             }
             busy = false
         }
@@ -257,7 +265,7 @@ fun ParentSettingsScreen(
                     CheckItem(
                         Icons.Default.NotificationsActive, "Notifications autorisées",
                         "Indispensable pour recevoir les SOS et les alertes, même appli fermée.",
-                        ok = permissions.notifications, fixLabel = "Autoriser", fix = actions.requestLocation,
+                        ok = permissions.notifications, fixLabel = "Autoriser", fix = actions.openNotificationSettings,
                     ),
                 )
                 add(
@@ -309,11 +317,11 @@ fun ParentSettingsScreen(
                         rules?.size?.let { n -> if (n == 0) "Aucune alerte active" else "$n alerte${if (n > 1) "s" else ""} active${if (n > 1) "s" else ""}" } ?: "…") { category = "alerts" }
                     CategoryRow(Icons.Default.Place, Ok, "Lieux",
                         if (placesCount == 0) "Aucun lieu" else "$placesCount lieu${if (placesCount > 1) "x" else ""}", onClick = onOpenPlaces)
-                    CategoryRow(Icons.Default.People, androidx.compose.ui.graphics.Color(0xFF8B5CF6), "Famille",
+                    CategoryRow(Icons.Default.People, AppTheme.colors.listen, "Famille",
                         familySummary(members)) { category = "family" }
                 }
                 SectionCard {
-                    CategoryRow(Icons.Default.Lock, Danger, "Sécurité",
+                    CategoryRow(Icons.Default.Lock, MaterialTheme.colorScheme.primary, "Sécurité",
                         (if (biometricEnabled) "Empreinte" else "Code PIN") + " · " +
                             when (relockMinutes) { 0 -> "jamais reverrouillé"; 60 -> "verrouillage 1 h"; else -> "verrouillage $relockMinutes min" }) { category = "security" }
                     CategoryRow(Icons.Default.AccountCircle, MaterialTheme.colorScheme.primary, "Compte", config.email.ifBlank { "Connecté" }) { category = "account" }
@@ -370,7 +378,7 @@ fun ParentSettingsScreen(
                                 val result = withContext(Dispatchers.IO) { api.setGhost(config.token, ownDeviceId, on) }
                                 ghostWarning = if (on && result.adminsStillSeeing > 0) {
                                     "Masqué dans l'appli des autres parents. Attention : un compte administrateur " +
-                                        "garde accès à ta position depuis l'interface web Traccar."
+                                        "garde accès à ta position depuis le site du serveur."
                                 } else {
                                     null
                                 }
@@ -447,7 +455,7 @@ fun ParentSettingsScreen(
                 )
                 ToggleRow(
                     icon = Icons.Default.CheckCircle,
-                    title = "« Je suis bien arrivé·e »",
+                    title = "Confirmation d'arrivée",
                     detail = "L'enfant te prévient d'un geste depuis son téléphone.",
                     checked = rules?.contains("checkIn") == true,
                     enabled = loaded && !busy,
@@ -530,51 +538,60 @@ fun ParentSettingsScreen(
             if (category == "family") {
             Button(onClick = onAddChild, modifier = Modifier.fillMaxWidth().height(52.dp), shape = CircleShape) {
                 Icon(Icons.Default.PersonAdd, contentDescription = null)
-                Text("  Ajouter un enfant")
+                Spacer(Modifier.size(8.dp))
+                Text("Ajouter un enfant")
             }
             OutlinedButton(onClick = { addingParent = true }, modifier = Modifier.fillMaxWidth().height(52.dp), shape = CircleShape) {
                 Icon(Icons.Default.PersonAdd, contentDescription = null)
-                Text("  Ajouter un parent")
+                Spacer(Modifier.size(8.dp))
+                Text("Ajouter un parent")
             }
-            // --- Membres affichés (désactivation provisoire) ------------------------------
+            // --- Membres : une ligne par personne, tous ses réglages dans une fiche -----------
+            // (avant : 4 cartes qui répétaient chacune la liste des membres, écran interminable)
             SectionCard {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("👁️", style = MaterialTheme.typography.titleMedium)
-                    Text("Membres affichés", style = MaterialTheme.typography.titleMedium)
+                    IconBadge(Icons.Default.People, AppTheme.colors.listen, size = 34.dp)
+                    Text("Membres", style = MaterialTheme.typography.titleMedium)
                 }
                 Text(
-                    "Désactive un membre pour le mettre en sommeil : il disparaît de tous les affichages et son téléphone " +
-                        "n'envoie plus rien (ni position, ni pas, ni alertes). Il vérifie de temps en temps s'il a été réactivé. " +
-                        "Le bouton SOS marche toujours et le fait réapparaître.",
+                    "Touche un membre pour régler sa fréquence de suivi, son objectif de pas, sa couleur, ou le mettre en sommeil.",
                     style = MaterialTheme.typography.bodySmall,
                     color = Muted,
                 )
                 members.forEach { m ->
+                    val c = m.cadence ?: fr.kinwaypoint.app.net.Cadence.BALANCED
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)
+                            .clickable(onClickLabel = "Réglages de ${m.name}") { memberSheetFor = m }
+                            .padding(vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Avatar(m.name, size = 36.dp, photo = photos[m.id], colorHex = m.color)
-                        Column(Modifier.weight(1f)) {
-                            Text(if (m.id == ownDeviceId) "${m.name} (moi)" else m.name)
-                            Text(if (m.hidden) "Désactivé" else "Affiché", style = MaterialTheme.typography.bodySmall, color = if (m.hidden) Muted else Ok)
+                        // Membre en sommeil : avatar estompé, comme « éteint ».
+                        Box(Modifier.alpha(if (m.hidden) 0.4f else 1f)) {
+                            Avatar(m.name, size = 42.dp, photo = photos[m.id], colorHex = m.color)
                         }
-                        androidx.compose.material3.Switch(
-                            checked = !m.hidden,
-                            enabled = !busy,
-                            onCheckedChange = { on ->
-                                launchOp {
-                                    withContext(Dispatchers.IO) {
-                                        api.setHidden(config.token, m.id, hidden = !on)
-                                        // Réveil Firebase : le téléphone relit aussitôt son état (sommeil ou reprise)
-                                        // au lieu d'attendre son prochain contrôle (jusqu'à ~15 min ou plus).
-                                        runCatching { api.locateNow(config.token, m.id) }
-                                    }
-                                    onMembersChanged()
-                                }
-                            },
-                        )
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                if (m.id == ownDeviceId) "${m.name} (moi)" else m.name,
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                if (m.hidden) "En sommeil" else "${c.presetName() ?: "Personnalisé"} · ${formatSteps(m.stepGoal)} pas",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Muted,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (m.hidden) {
+                            Icon(Icons.Default.Bedtime, contentDescription = null, tint = Muted, modifier = Modifier.size(20.dp))
+                        } else {
+                            Box(Modifier.size(14.dp).clip(CircleShape).background(profileColor(m.name, m.color)))
+                        }
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Muted)
                     }
                 }
             }
@@ -582,7 +599,7 @@ fun ParentSettingsScreen(
             // --- Ordre d'affichage (glisser-déposer) -------------------------------------
             SectionCard {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("↕️", style = MaterialTheme.typography.titleMedium)
+                    IconBadge(Icons.Default.SwapVert, MaterialTheme.colorScheme.primary, size = 34.dp)
                     Text("Ordre d'affichage", style = MaterialTheme.typography.titleMedium)
                 }
                 Text(
@@ -604,7 +621,7 @@ fun ParentSettingsScreen(
             // --- Économie d'énergie (un seul réglage pour toute la famille) --------------
             SectionCard {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(Icons.Default.Eco, contentDescription = null, tint = EcoGreen)
+                    IconBadge(Icons.Default.Eco, EcoGreen, size = 34.dp)
                     Text("Économie d'énergie", style = MaterialTheme.typography.titleMedium)
                 }
                 Text(
@@ -629,72 +646,6 @@ fun ParentSettingsScreen(
                             },
                             label = { Text(label, maxLines = 1) },
                         )
-                    }
-                }
-            }
-
-            // --- Fréquence de suivi ------------------------------------------------------
-            SectionCard {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("⏱️", style = MaterialTheme.typography.titleMedium)
-                    Text("Fréquence de suivi", style = MaterialTheme.typography.titleMedium)
-                }
-                Text(
-                    "Plus c'est fréquent, plus la position est précise… et plus la batterie se vide vite. Touche un membre pour la régler.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Muted,
-                )
-                // Même présentation que l'objectif de pas : avatar, prénom, réglage choisi (le détail est dans la fenêtre).
-                members.filter { !it.hidden }.forEach { m ->
-                    val c = m.cadence ?: fr.kinwaypoint.app.net.Cadence.BALANCED
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).clickable { cadenceFor = m }.padding(vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Avatar(m.name, size = 36.dp, photo = photos[m.id], colorHex = m.color)
-                        Text(if (m.id == ownDeviceId) "${m.name} (moi)" else m.name, modifier = Modifier.weight(1f))
-                        Text(c.presetName() ?: "Personnalisé", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                    }
-                }
-            }
-
-            // --- Objectif de pas -----------------------------------------------------
-            SectionCard {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("👟", style = MaterialTheme.typography.titleMedium)
-                    Text("Objectif de pas quotidien", style = MaterialTheme.typography.titleMedium)
-                }
-                Text("Affiché en jauge sur la carte, dans la liste et sur le téléphone de l'enfant.", style = MaterialTheme.typography.bodySmall, color = Muted)
-                members.filter { !it.hidden }.forEach { m ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).clickable { goalFor = m }.padding(vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Avatar(m.name, size = 36.dp, photo = photos[m.id], colorHex = m.color)
-                        Text(if (m.id == ownDeviceId) "${m.name} (moi)" else m.name, modifier = Modifier.weight(1f))
-                        Text("${formatSteps(m.stepGoal)} pas", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                    }
-                }
-            }
-
-            // --- Couleurs -----------------------------------------------------------
-            SectionCard {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(Icons.Default.Palette, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Text("Couleurs des profils", style = MaterialTheme.typography.titleMedium)
-                }
-                Text("Chaque profil a sa couleur : avatar, tracé sur la carte et historique.", style = MaterialTheme.typography.bodySmall, color = Muted)
-                members.filter { !it.hidden }.forEach { m ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).clickable { colorFor = m }.padding(vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Avatar(m.name, size = 36.dp, photo = photos[m.id], colorHex = m.color)
-                        Text(if (m.id == ownDeviceId) "${m.name} (moi)" else m.name, modifier = Modifier.weight(1f))
-                        Box(Modifier.size(28.dp).clip(CircleShape).background(profileColor(m.name, m.color)))
                     }
                 }
             }
@@ -754,7 +705,8 @@ fun ParentSettingsScreen(
                 }
                 OutlinedButton(onClick = onLock, modifier = Modifier.fillMaxWidth(), shape = CircleShape) {
                     Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Text("  Verrouiller maintenant")
+                    Spacer(Modifier.size(8.dp))
+                    Text("Verrouiller maintenant")
                 }
             }
 
@@ -861,6 +813,72 @@ fun ParentSettingsScreen(
                 androidx.compose.runtime.key(updateCheck) { UpdateBanner() }
             }
 
+        }
+    }
+
+    // Fiche d'un membre : affichage / sommeil, fréquence, objectif de pas, couleur.
+    memberSheetFor?.let { selected ->
+        val m = members.firstOrNull { it.id == selected.id } ?: selected
+        val c = m.cadence ?: fr.kinwaypoint.app.net.Cadence.BALANCED
+        androidx.compose.material3.ModalBottomSheet(
+            onDismissRequest = { memberSheetFor = null },
+            sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = MaterialTheme.colorScheme.background,
+        ) {
+            Column(
+                Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 20.dp, end = 20.dp, bottom = 40.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Box(Modifier.alpha(if (m.hidden) 0.4f else 1f)) {
+                        Avatar(m.name, size = 56.dp, photo = photos[m.id], colorHex = m.color)
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(if (m.id == ownDeviceId) "${m.name} (moi)" else m.name, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        Text(if (m.hidden) "En sommeil" else "Affiché pour toute la famille", style = MaterialTheme.typography.bodySmall, color = if (m.hidden) Muted else Ok)
+                    }
+                }
+                SectionCard {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        IconBadge(if (m.hidden) Icons.Default.Bedtime else Icons.Default.Visibility, if (m.hidden) Muted else Ok, size = 40.dp)
+                        Column(Modifier.weight(1f)) {
+                            Text("Membre actif", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                "Désactivé, il disparaît de tous les affichages et son téléphone se met en sommeil : " +
+                                    "il n'envoie plus rien. Le SOS marche toujours.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Muted,
+                            )
+                        }
+                        androidx.compose.material3.Switch(
+                            checked = !m.hidden,
+                            enabled = !busy,
+                            onCheckedChange = { on ->
+                                launchOp {
+                                    withContext(Dispatchers.IO) {
+                                        api.setHidden(config.token, m.id, hidden = !on)
+                                        // Réveil Firebase : le téléphone relit aussitôt son état (sommeil ou reprise)
+                                        // au lieu d'attendre son prochain contrôle (jusqu'à ~15 min ou plus).
+                                        runCatching { api.locateNow(config.token, m.id) }
+                                    }
+                                    onMembersChanged()
+                                }
+                            },
+                        )
+                    }
+                }
+                SectionCard {
+                    MemberSettingRow(Icons.Default.Timer, "Fréquence de suivi", c.presetName() ?: "Personnalisé") {
+                        memberSheetFor = null; cadenceFor = m
+                    }
+                    MemberSettingRow(Icons.AutoMirrored.Filled.DirectionsWalk, "Objectif de pas", "${formatSteps(m.stepGoal)} pas par jour") {
+                        memberSheetFor = null; goalFor = m
+                    }
+                    MemberSettingRow(Icons.Default.Palette, "Couleur", "Avatar, tracé et historique", swatch = profileColor(m.name, m.color)) {
+                        memberSheetFor = null; colorFor = m
+                    }
+                }
+            }
         }
     }
 
@@ -1099,7 +1117,7 @@ private fun AddParentDialog(api: TraccarApi, config: ParentConfig, members: List
                                 fr.kinwaypoint.app.net.RemoteConfig.createInvite(FAMILY_HUB, config.token, invitation)
                             }
                         }.onSuccess { invite = it }
-                            .onFailure { error = it.message ?: "Invitation impossible" }
+                            .onFailure { error = friendlyError(it, "Invitation impossible") }
                         busy = false
                     }
                 },
@@ -1280,4 +1298,28 @@ private fun familySummary(members: List<Member>): String {
     val hidden = members.size - shown
     val base = "$shown membre${if (shown > 1) "s" else ""}"
     return if (hidden == 0) "$base · pas et couleurs" else "$base · $hidden désactivé${if (hidden > 1) "s" else ""}"
+}
+
+/** Ligne de réglage dans la fiche d'un membre : pastille, titre, valeur, chevron. */
+@Composable
+private fun MemberSettingRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    value: String,
+    swatch: androidx.compose.ui.graphics.Color? = null,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).clickable(onClick = onClick).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        IconBadge(icon, MaterialTheme.colorScheme.primary, size = 40.dp)
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(value, style = MaterialTheme.typography.bodySmall, color = Muted, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        }
+        swatch?.let { Box(Modifier.size(22.dp).clip(CircleShape).background(it)) }
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Muted)
+    }
 }

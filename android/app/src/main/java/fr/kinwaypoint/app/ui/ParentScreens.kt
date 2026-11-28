@@ -168,7 +168,7 @@ fun ParentLoginScreen(
                 repository.saveParent(
                     current.copy(apiUrl = normalized, trackUrl = server.trackUrl.ifBlank { guessTrackUrl(normalized) }, email = email.trim(), token = token),
                 )
-            }.onFailure { error = it.message ?: "Connexion impossible" }
+            }.onFailure { error = friendlyError(it, "Connexion impossible") }
             busy = false
         }
     }
@@ -183,7 +183,7 @@ fun ParentLoginScreen(
             Text("Espace parent", style = MaterialTheme.typography.headlineMedium)
             Text(
                 "Connecte-toi avec ton compte familial. Le mot de passe n'est pas conservé : " +
-                    "le téléphone garde seulement un jeton d'accès valable un an.",
+                    "le téléphone reste connecté pendant un an.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = Muted,
             )
@@ -390,7 +390,7 @@ fun ParentHomeScreen(
         scope.launch {
             runCatching { withContext(Dispatchers.IO) { block() } }
                 .onSuccess { refreshTick++ }
-                .onFailure { error = it.message ?: "Opération impossible" }
+                .onFailure { error = friendlyError(it, "Opération impossible") }
         }
     }
 
@@ -428,7 +428,7 @@ fun ParentHomeScreen(
                 // Jeton expiré ou révoqué : retour à l'écran de connexion.
                 repository.saveParent(config.copy(token = ""))
             }
-            error = it.message ?: "Serveur injoignable"
+            error = friendlyError(it, "Serveur injoignable")
         }
         loading = false
     }
@@ -548,8 +548,12 @@ fun ParentHomeScreen(
 
     // Tracés du jour (carte, distances parcourues) : rechargés chaque minute
     // quand la carte est ouverte, toutes les 5 minutes sinon.
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(mapOpen, members.map { it.id }) {
         while (true) {
+            // Appli en arrière-plan : on attend qu'elle revienne au lieu de retélécharger
+            // toutes les journées (données et batterie pour rien).
+            lifecycle.currentStateFlow.first { it.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) }
             val zone = java.time.ZoneId.systemDefault()
             val from = java.time.LocalDate.now(zone).atStartOfDay(zone).toInstant().toEpochMilli()
             val now = System.currentTimeMillis()
@@ -1067,7 +1071,7 @@ private fun MemberCard(
         // --- En-tête : avatar, prénom, état, batterie, menu -------------------------
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box {
-                Box(Modifier.clip(CircleShape).clickable(onClick = onChangePhoto)) {
+                Box(Modifier.clip(CircleShape).clickable(onClickLabel = "Changer la photo", onClick = onChangePhoto)) {
                     Avatar(member.name, size = 52.dp, photo = photo, colorHex = member.color)
                 }
                 // Bouclier en haut à droite : compte parent.
@@ -1086,7 +1090,7 @@ private fun MemberCard(
                 }
                 MemberStatusLine(member.online, position?.fixTime)
             }
-            IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(36.dp)) {
+            IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Default.MoreVert, contentDescription = "Actions pour ${member.name}", tint = Muted)
             }
             // Actions du membre : feuille qui monte du bas, aux couleurs de l'appli.
@@ -1382,7 +1386,7 @@ private fun MemberActionsSheet(
     // Chaque action ferme d'abord la feuille.
     fun run(action: () -> Unit): () -> Unit = { onDismiss(); action() }
     val primary = MaterialTheme.colorScheme.primary
-    val violet = Color(0xFF8B5CF6)
+    val violet = AppTheme.colors.listen
 
     androidx.compose.material3.ModalBottomSheet(
         onDismissRequest = onDismiss,

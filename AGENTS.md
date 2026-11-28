@@ -136,6 +136,22 @@ demande pas de mise à jour. En cas de doute, mettre à jour.
 - Courbe de batterie (`BatteryCurve`) : vert = charge, décharge en dégradé
   calé sur le niveau (`dischargeStops`, mêmes teintes que `batteryColor`) ;
   jamais la couleur du membre (un membre vert se confondait avec la charge).
+- Erreurs à l'écran : toujours `friendlyError(throwable, "repli")` (Common.kt),
+  jamais `it.message` brut (anglais, adresse du serveur). Détail technique dans
+  `Log` seulement. `TrackingStatus.lastError` est déjà traduit.
+- Couleurs : jetons d'`AppColors` (Theme.kt), déclinés clair / sombre :
+  `warningStrong` (bouton plein orange à texte blanc), `warningGradient`,
+  `okGradient`, `listen` (violet écoute / famille), `weeklySoft` /
+  `weeklyIcon`. Pas de `Color(0xFF…)` en dur dans un écran (hors dessins).
+  Texte orange sur fond clair : `0xFFE67700`, jamais l'ambre `F59F00`.
+- Paramètres → Famille : une ligne par membre → fiche (`memberSheetFor`,
+  `MemberSettingRow`) ; ne pas recréer une carte par réglage qui répète la
+  liste des membres. Titres de section : `IconBadge` (pas d'emoji).
+- Cibles tactiles ≥ 48 dp (ou 44 dp pour une croix dans un bandeau) ;
+  éléments sans texte (pastilles de couleur, jours, chiffres de la carte) :
+  `semantics { contentDescription … }` pour le lecteur d'écran.
+- Boucles d'actualisation (tracés, carte des parents) : attendre
+  `lifecycle.currentStateFlow` ≥ STARTED à chaque tour (rien en arrière-plan).
 - Curseurs : toujours `KwSlider` (poignée ronde contourée, piste fine), jamais
   le `Slider` Material brut. Rangées de gélules (`FilterChip`) dans un
   `FlowRow` pour qu'elles passent à la ligne au lieu d'être écrasées.

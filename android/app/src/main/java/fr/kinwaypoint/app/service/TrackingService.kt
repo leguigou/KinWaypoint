@@ -1034,8 +1034,10 @@ class TrackingService : Service(), LocationListener {
         val message = error?.message ?: error?.javaClass?.simpleName ?: "erreur inconnue"
         Log.w(TAG, "envoi impossible : $message")
         val waiting = queue.size()
-        TrackingStatus.update { it.copy(lastOk = false, lastError = message, queued = waiting) }
-        notify("Hors ligne — $waiting position(s) en attente")
+        // À l'écran (y compris côté enfant) : message simple, sans adresse du serveur.
+        val shown = fr.kinwaypoint.app.ui.friendlyError(error, "Envoi impossible pour le moment")
+        TrackingStatus.update { it.copy(lastOk = false, lastError = shown, queued = waiting) }
+        notify(if (waiting <= 1) "Hors ligne — envoi dès le retour du réseau" else "Hors ligne — $waiting positions en attente")
         scheduleRetry()
     }
 

@@ -254,7 +254,7 @@ fun UpdateBanner() {
                     file = apk
                     if (!installUpdate(context, apk)) message = "Autorise KinWaypoint à installer des applis, puis touche « Installer »."
                 }
-                .onFailure { message = it.message ?: "Téléchargement impossible" }
+                .onFailure { message = friendlyError(it, "Téléchargement impossible") }
             progress = -1f
         }
     }

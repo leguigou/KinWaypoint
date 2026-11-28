@@ -171,6 +171,13 @@ Un serveur **Traccar** collecte, stocke et déclenche les alertes.
   enfants et des autres parents).
 - Couleurs de profil (palette ou sélecteur libre), photos, objectifs de pas,
   limite de vitesse.
+- **Paramètres → Famille, une fiche par membre** : la liste des membres
+  (avatar, fréquence, objectif de pas, pastille de couleur, « En sommeil »)
+  ouvre une fiche avec l'interrupteur « Membre actif », la fréquence de suivi,
+  l'objectif de pas et la couleur.
+- **Messages d'erreur simples** en français (« Pas de connexion au serveur »,
+  « Le serveur ne répond pas pour le moment »…), jamais de message technique
+  ni d'adresse du serveur à l'écran.
 - **Ordre d'affichage des membres** par glisser-déposer (Paramètres → Famille),
   partagé par toute la famille : liste, carte, historique.
 - **Désactiver un membre** provisoirement (Paramètres → Famille → Membres

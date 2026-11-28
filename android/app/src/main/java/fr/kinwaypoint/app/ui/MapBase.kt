@@ -744,14 +744,15 @@ internal fun Style.setAccuracy(lat: Double, lon: Double, meters: Double?, color:
 /** Couleur selon l'ancienneté : vert < 15 min, orange < 1 h, rouge au-delà. */
 internal fun freshnessColor(fixTime: Long, now: Long = System.currentTimeMillis()): Int = when {
     now - fixTime < 15 * 60_000L -> 0xFF12B886.toInt()
-    now - fixTime < 60 * 60_000L -> 0xFFF59F00.toInt()
+    // Orange plus soutenu que l'ambre : lisible en texte sur fond clair.
+    now - fixTime < 60 * 60_000L -> 0xFFE67700.toInt()
     else -> 0xFFE5484D.toInt()
 }
 
 /** Couleur selon la précision : vert ≤ 30 m, orange ≤ 100 m, rouge au-delà. */
 internal fun accuracyColor(meters: Double): Int = when {
     meters <= 30 -> 0xFF12B886.toInt()
-    meters <= 100 -> 0xFFF59F00.toInt()
+    meters <= 100 -> 0xFFE67700.toInt()
     else -> 0xFFE5484D.toInt()
 }
 

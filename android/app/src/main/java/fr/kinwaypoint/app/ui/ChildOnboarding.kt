@@ -114,7 +114,7 @@ fun ChildLinkScreen(
                     label = cfg.label
                     linked = true
                 }
-            }.onFailure { error = it.message ?: "Liaison impossible, réessaie." }
+            }.onFailure { error = friendlyError(it, "Liaison impossible, réessaie.") }
             busy = false
         }
     }

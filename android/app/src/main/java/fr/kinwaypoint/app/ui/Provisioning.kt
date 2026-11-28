@@ -193,7 +193,7 @@ fun SetupQrDialog(name: String, payload: SetupPayload, onDismiss: () -> Unit, in
                                         )
                                     withContext(Dispatchers.IO) {
                                         runCatching { fr.kinwaypoint.app.net.RemoteConfig.createInvite(FAMILY_HUB, inviteToken, config) }
-                                    }.onSuccess { invite = it }.onFailure { error = it.message ?: "Création du code impossible" }
+                                    }.onSuccess { invite = it }.onFailure { error = friendlyError(it, "Création du code impossible") }
                                     busy = false
                                 }
                             },
@@ -247,15 +247,24 @@ fun AddChildDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                OutlinedTextField(
-                    value = trackUrl,
-                    onValueChange = { trackUrl = it },
-                    label = { Text("Adresse d'envoi des positions") },
-                    supportingText = { Text("Le domaine du port 5055, pas celui de l'interface") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                )
+                // Adresse technique pré-remplie : cachée sous « Réglages avancés », sauf si elle
+                // manque ou semble fausse (on ne la montre que quand il faut vraiment la corriger).
+                var advanced by remember { mutableStateOf(!trackUrl.trim().startsWith("https://")) }
+                if (advanced) {
+                    OutlinedTextField(
+                        value = trackUrl,
+                        onValueChange = { trackUrl = it },
+                        label = { Text("Adresse du serveur de suivi") },
+                        supportingText = { Text("Fournie par la personne qui a installé le serveur.") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    )
+                } else {
+                    TextButton(onClick = { advanced = true }, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
+                        Text("Réglages avancés", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
                 error?.let { Text(it, color = Danger, fontSize = 13.sp) }
                 if (busy) CircularProgressIndicator()
             }
@@ -280,7 +289,7 @@ fun AddChildDialog(
                         result.onSuccess {
                             repository.saveParent(config.copy(trackUrl = trackUrl.trim()))
                             onCreated(name.trim(), childSetupPayload(repository, config, trackUrl.trim(), id))
-                        }.onFailure { error = it.message ?: "Création impossible" }
+                        }.onFailure { error = friendlyError(it, "Création impossible") }
                         busy = false
                     }
                 },

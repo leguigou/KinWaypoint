@@ -165,6 +165,13 @@ class MainActivity : FragmentActivity() {
                     openAppSettings()
                 }
             },
+            // Page « Notifications » de l'appli : marche même après deux refus (où Android
+            // n'affiche plus la demande d'autorisation).
+            openNotificationSettings = {
+                runCatching {
+                    startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+                }.onFailure { openAppSettings() }
+            },
             openDndSettings = {
                 runCatching { startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) }
                     .onFailure { openAppSettings() }

@@ -53,6 +53,17 @@ data class AppColors(
     val heroGradient: List<Color>,
     val sosGradient: List<Color>,
     val alarmGradient: List<Color>,
+    /** Orange soutenu pour les boutons pleins à texte blanc (l'ambre était trop pâle : contraste ~2:1). */
+    val warningStrong: Color,
+    /** Dégradé orange lisible avec du texte blanc (check-up à corriger, réseau en attente). */
+    val warningGradient: List<Color>,
+    /** Dégradé vert du check-up « tout va bien ». */
+    val okGradient: List<Color>,
+    /** Violet de l'écoute en direct et de la famille. */
+    val listen: Color,
+    /** Carré pêche du bilan de la semaine et son pictogramme. */
+    val weeklySoft: List<Color>,
+    val weeklyIcon: Color,
 )
 
 private val LightAppColors = AppColors(
@@ -72,6 +83,12 @@ private val LightAppColors = AppColors(
     heroGradient = listOf(Indigo, Violet),
     sosGradient = listOf(Coral, Rose),
     alarmGradient = listOf(Rose, Color(0xFFFF6B6B)),
+    warningStrong = Color(0xFFE8590C),
+    warningGradient = listOf(Color(0xFFE8590C), Color(0xFFF76707)),
+    okGradient = listOf(Mint, Color(0xFF15AABF)),
+    listen = Violet,
+    weeklySoft = listOf(Color(0xFFFFE7DA), Color(0xFFFFD3BE)),
+    weeklyIcon = Color(0xFFF2703A),
 )
 
 private val DarkAppColors = AppColors(
@@ -91,6 +108,12 @@ private val DarkAppColors = AppColors(
     heroGradient = listOf(Color(0xFF4A4AC4), Color(0xFF7C4DE0)),
     sosGradient = listOf(Coral, Rose),
     alarmGradient = listOf(Color(0xFFC9363B), Rose),
+    warningStrong = Color(0xFFF76707),
+    warningGradient = listOf(Color(0xFFC2410C), Color(0xFFE8590C)),
+    okGradient = listOf(Color(0xFF0C8F69), Color(0xFF1098AD)),
+    listen = Color(0xFFA78BFA),
+    weeklySoft = listOf(Color(0xFF3A2A22), Color(0xFF4A3226)),
+    weeklyIcon = Color(0xFFFF9F6B),
 )
 
 val LocalAppColors = staticCompositionLocalOf { LightAppColors }

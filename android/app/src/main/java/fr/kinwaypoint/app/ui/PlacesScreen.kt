@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+
 package fr.kinwaypoint.app.ui
 
 import android.widget.Toast
@@ -53,6 +55,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -224,13 +230,14 @@ fun PlacesScreen(
                         OutlinedTextField(
                             value = name,
                             onValueChange = { name = it.take(40) },
-                            label = { Text("Libellé (ex. Maison, École Jules Ferry, Piscine)") },
+                            label = { Text("Nom du lieu") },
+                            placeholder = { Text("Maison, école, piscine…") },
                             singleLine = true,
                             shape = MaterialTheme.shapes.small,
                             modifier = Modifier.fillMaxWidth(),
                         )
                         Text("Icône", style = MaterialTheme.typography.labelLarge)
-                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             PlaceIcons.forEach { t ->
                                 FilterChip(
                                     selected = icon == t.key,
@@ -244,12 +251,16 @@ fun PlacesScreen(
                             }
                         }
                         Text("Couleur", style = MaterialTheme.typography.labelLarge)
-                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        androidx.compose.foundation.layout.FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
                             ProfilePalette.forEach { hex ->
                                 val c = parseHex(hex)!!
                                 Box(
                                     modifier = Modifier
-                                        .size(36.dp)
+                                        .size(44.dp)
+                                        .semantics { contentDescription = "Couleur"; selected = color == hex }
                                         .clip(CircleShape)
                                         .background(c)
                                         .border(3.dp, if (color == hex) MaterialTheme.colorScheme.onSurface else androidx.compose.ui.graphics.Color.Transparent, CircleShape)
@@ -258,7 +269,7 @@ fun PlacesScreen(
                             }
                             CustomColorSwatch(
                                 custom = parseHex(color)?.takeIf { color.uppercase() !in ProfilePalette },
-                                size = 36.dp,
+                                size = 44.dp,
                             ) { pickingColor = true }
                         }
                         if (pickingColor) {
@@ -273,7 +284,7 @@ fun PlacesScreen(
                             Column(Modifier.weight(1f)) {
                                 Text("Alertes d'arrivée et de départ", style = MaterialTheme.typography.titleSmall)
                                 Text(
-                                    if (alerts) "Tu es prévenu quand quelqu'un arrive ou part." else "Simple point d'intérêt affiché sur la carte.",
+                                    if (alerts) "Une alerte part quand quelqu'un arrive ou part." else "Simple point d'intérêt affiché sur la carte.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Muted,
                                 )
@@ -314,14 +325,19 @@ fun PlacesScreen(
                                 Switch(checked = scheduleOn, onCheckedChange = { scheduleOn = it })
                             }
                             if (scheduleOn) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                // Jours en ronds qui se partagent la largeur (assez grands pour le doigt),
+                                // avec le nom complet pour le lecteur d'écran (les deux « M » sont distincts).
+                                val dayNames = listOf("Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche")
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     listOf("L", "M", "M", "J", "V", "S", "D").forEachIndexed { i, letter ->
                                         val day = i + 1
                                         val on = day in days
                                         Box(
                                             Modifier
-                                                .size(38.dp)
+                                                .weight(1f)
+                                                .aspectRatio(1f)
                                                 .clip(CircleShape)
+                                                .semantics { contentDescription = dayNames[i]; selected = on }
                                                 .background(if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
                                                 .clickable { days = if (on) days - day else days + day },
                                             contentAlignment = Alignment.Center,
@@ -392,7 +408,7 @@ fun PlacesScreen(
                                         adding = false
                                         name = ""
                                         onChanged()
-                                    }.onFailure { Toast.makeText(context, it.message ?: "Création impossible", Toast.LENGTH_LONG).show() }
+                                    }.onFailure { Toast.makeText(context, friendlyError(it, "Création impossible"), Toast.LENGTH_LONG).show() }
                                     busy = false
                                 }
                             },
@@ -403,11 +419,19 @@ fun PlacesScreen(
                     }
                 } else {
                     LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 40.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        // Action principale en premier : plus besoin de descendre en bas de la liste.
+                        item {
+                            Button(onClick = { startAdd() }, shape = CircleShape, modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp).height(52.dp)) {
+                                Icon(Icons.Default.Add, contentDescription = null)
+                                Spacer(Modifier.size(8.dp))
+                                Text("Ajouter un lieu", maxLines = 1)
+                            }
+                        }
                         if (places.isEmpty()) {
                             item {
                                 InfoCard(
                                     title = "Aucun lieu",
-                                    detail = "Ajoute la maison, l'école… Tu seras prévenu quand un enfant y arrive ou en part.",
+                                    detail = "Ajoute la maison, l'école… Une alerte part quand un enfant y arrive ou en part.",
                                     container = SoftGreen,
                                     icon = Icons.Default.LocationOn,
                                 )
@@ -437,8 +461,8 @@ fun PlacesScreen(
                                     }
                                     IconButton(onClick = {
                                         state.map?.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(p.latitude, p.longitude), 16.0))
-                                    }) { Icon(Icons.Default.LocationOn, contentDescription = "Voir") }
-                                    IconButton(onClick = { deleting = p }) { Icon(Icons.Default.Delete, contentDescription = "Supprimer", tint = Danger) }
+                                    }) { Icon(Icons.Default.LocationOn, contentDescription = "Voir ${p.name} sur la carte") }
+                                    IconButton(onClick = { deleting = p }) { Icon(Icons.Default.Delete, contentDescription = "Supprimer ${p.name}", tint = Danger) }
                                 }
                             }
                         }
@@ -447,6 +471,7 @@ fun PlacesScreen(
                             item { Text("Lieux fréquents suggérés", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp)) }
                             items(suggestions, key = { "s-${it.latitude}-${it.longitude}" }) { s ->
                                 SectionCard(container = SoftGreen) {
+                                    // Texte sur toute la largeur, boutons en dessous : plus de texte écrasé.
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                         Text(placeEmoji(s.icon), style = MaterialTheme.typography.headlineSmall)
                                         Column(Modifier.weight(1f)) {
@@ -457,19 +482,22 @@ fun PlacesScreen(
                                                 color = Muted,
                                             )
                                         }
-                                        IconButton(onClick = {
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(onClick = {
                                             state.map?.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(s.latitude, s.longitude), 16.0))
-                                        }) { Icon(Icons.Default.LocationOn, contentDescription = "Voir") }
-                                        FilledTonalButton(onClick = { startAddAt(s) }, shape = CircleShape) { Text("Ajouter") }
+                                        }, shape = CircleShape) {
+                                            Icon(Icons.Default.LocationOn, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.size(6.dp))
+                                            Text("Voir")
+                                        }
+                                        FilledTonalButton(onClick = { startAddAt(s) }, shape = CircleShape) {
+                                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.size(6.dp))
+                                            Text("Ajouter")
+                                        }
                                     }
                                 }
-                            }
-                        }
-                        item {
-                            Button(onClick = { startAdd() }, shape = CircleShape, modifier = Modifier.fillMaxWidth().padding(top = 4.dp).height(52.dp)) {
-                                Icon(Icons.Default.Add, contentDescription = null)
-                                Spacer(Modifier.size(8.dp))
-                                Text("Ajouter un lieu ou un point d'intérêt")
                             }
                         }
                     }
@@ -516,7 +544,7 @@ fun PlacesScreen(
                     scope.launch {
                         withContext(Dispatchers.IO) { runCatching { api.deletePlace(token, p.id) } }
                             .onSuccess { onChanged() }
-                            .onFailure { Toast.makeText(context, it.message ?: "Suppression impossible", Toast.LENGTH_LONG).show() }
+                            .onFailure { Toast.makeText(context, friendlyError(it, "Suppression impossible"), Toast.LENGTH_LONG).show() }
                     }
                 }) { Text("Supprimer", color = Danger) }
             },

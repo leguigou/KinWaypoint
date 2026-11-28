@@ -50,6 +50,8 @@ class PlatformActions(
     val requestSms: () -> Unit = {},
     /** Demande la localisation « Toujours autoriser » (Android ouvre sa page dédiée). */
     val requestBackgroundLocation: () -> Unit = openAppSettings,
+    /** Ouvre directement la page « Notifications » de l'appli (les SOS et alertes en dépendent). */
+    val openNotificationSettings: () -> Unit = openAppSettings,
 )
 
 fun formatTime(millis: Long): String =
@@ -144,3 +146,35 @@ fun batteryColor(level: Int, charging: Boolean): androidx.compose.ui.graphics.Co
 
 /** Vert de la feuille « économie d'énergie ». */
 val EcoGreen = androidx.compose.ui.graphics.Color(0xFF2F9E44)
+
+/**
+ * Message d'erreur lisible par tout le monde, en français, sans détail technique :
+ * les messages bruts d'Android (« Unable to resolve host "<domaine>" »…) étaient en
+ * anglais et pouvaient afficher l'adresse du serveur, y compris sur le téléphone d'un
+ * enfant. Le détail technique reste dans le journal (Log), jamais à l'écran.
+ */
+fun friendlyError(error: Throwable?, fallback: String): String {
+    val message = error?.message.orEmpty()
+    return when {
+        error is fr.kinwaypoint.app.net.AuthException -> message.ifBlank { "Session expirée, reconnecte-toi" }
+        error is java.net.UnknownHostException || error is java.net.ConnectException ||
+            error is java.net.NoRouteToHostException -> "Pas de connexion au serveur. Vérifie Internet puis réessaie."
+        error is java.net.SocketTimeoutException || error is java.io.InterruptedIOException -> "Le serveur met trop de temps à répondre. Réessaie dans un instant."
+        error is javax.net.ssl.SSLException -> "Connexion sécurisée impossible pour le moment."
+        error is java.io.IOException -> "Connexion interrompue. Réessaie dans un instant."
+        Regex("""HTTP (\d{3})""").find(message) != null -> {
+            val code = Regex("""HTTP (\d{3})""").find(message)!!.groupValues[1].toInt()
+            when (code) {
+                in 500..599 -> "Le serveur ne répond pas pour le moment. Réessaie plus tard."
+                401 -> "Session expirée, reconnecte-toi"
+                403 -> "Action refusée par le serveur."
+                404 -> "Introuvable sur le serveur."
+                else -> fallback
+            }
+        }
+        // Nos propres messages (déjà en français) sont gardés ; tout ce qui ressemble à un
+        // message technique (anglais, adresse, nom de classe) est remplacé.
+        message.isNotBlank() && !Regex("""://|Exception|Unable|failed|Failed|host|null|java\.""").containsMatchIn(message) -> message
+        else -> fallback
+    }
+}

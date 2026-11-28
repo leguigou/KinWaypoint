@@ -78,7 +78,7 @@ fun EventsScreen(
             val hiddenIds = members.filter { it.hidden }.map { it.id }.toSet()
             events = list.filter { it.isSos || it.deviceId !in hiddenIds }
             error = null
-        }.onFailure { error = it.message ?: "Notifications indisponibles" }
+        }.onFailure { error = friendlyError(it, "Notifications indisponibles") }
         loading = false
     }
 
@@ -153,14 +153,14 @@ internal val FamilyEvent.isSos: Boolean
 private fun describe(e: FamilyEvent, name: String, place: fr.kinwaypoint.app.net.Place?): Pair<String, Boolean> {
     val placeName = place?.name ?: "un lieu"
     return when {
-        e.type == "geofenceEnter" -> "${place?.let { placeEmoji(it.icon) + " " }.orEmpty()}$name est arrivé·e à $placeName" to true
+        e.type == "geofenceEnter" -> "${place?.let { placeEmoji(it.icon) + " " }.orEmpty()}$name vient d'arriver à $placeName" to true
         e.type == "geofenceExit" -> "${place?.let { placeEmoji(it.icon) + " " }.orEmpty()}$name a quitté $placeName" to true
         e.type == "deviceUnknown" -> "📵 Pas de nouvelles de $name depuis 1 h" to true
         e.type == "deviceOverspeed" -> "🚗 $name roule au-delà de la limite" to true
         e.type == "proximityEnter" -> "👋 $name est de retour près de toi" to true
         // Simple information : pas de bouton.
         e.alarm.equals("lowBattery", ignoreCase = true) -> "🪫 Batterie faible pour $name" to false
-        e.alarm.equals("general", ignoreCase = true) -> "✅ $name est bien arrivé·e" to true
+        e.alarm.equals("general", ignoreCase = true) -> "✅ $name a confirmé son arrivée" to true
         else -> "🚨 $name a déclenché un SOS" to true
     }
 }
@@ -176,7 +176,7 @@ private fun EventRow(
     onOpenMember: (Long) -> Unit,
 ) {
     val member = members.firstOrNull { it.id == e.deviceId }
-    val name = member?.name ?: "Appareil ${e.deviceId}"
+    val name = member?.name ?: "Membre supprimé"
     val (text, actionable) = describe(e, name, places.firstOrNull { it.id == e.placeId })
     val canOpen = actionable && member != null
     Row(
@@ -211,7 +211,7 @@ private fun SosEventCard(
     onOpenMember: (Long) -> Unit,
 ) {
     val member = members.firstOrNull { it.id == e.deviceId }
-    val name = member?.name ?: "Appareil ${e.deviceId}"
+    val name = member?.name ?: "Membre supprimé"
     androidx.compose.material3.Card(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
@@ -220,7 +220,7 @@ private fun SosEventCard(
     ) {
         Column(
             Modifier.fillMaxWidth()
-                .background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(Color(0xFFE5484D), Color(0xFFFF7A59))))
+                .background(androidx.compose.ui.graphics.Brush.linearGradient(AppTheme.colors.alarmGradient))
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -241,9 +241,9 @@ private fun SosEventCard(
             if (member != null) {
                 androidx.compose.material3.Button(
                     onClick = { onOpenMember(member.id) },
-                    modifier = Modifier.fillMaxWidth().height(44.dp),
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
                     shape = CircleShape,
-                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFFE5484D)),
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = AppTheme.colors.danger),
                 ) {
                     Icon(Icons.Default.Map, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.size(8.dp))

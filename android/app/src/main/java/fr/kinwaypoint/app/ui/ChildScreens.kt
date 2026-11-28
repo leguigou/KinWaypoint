@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.BatteryFull
 import androidx.compose.material.icons.filled.Bedtime
@@ -101,6 +102,7 @@ import fr.kinwaypoint.app.data.SettingsRepository
 import fr.kinwaypoint.app.data.TrackingConfig
 import fr.kinwaypoint.app.service.TrackingService
 import fr.kinwaypoint.app.service.TrackingStatusState
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** Écran que voit l'enfant : état du suivi et bouton SOS. Rien ne peut y être modifié. */
@@ -220,7 +222,7 @@ fun ChildHomeScreen(
             if (config.canSeeParents || (config.isValid && config.enabled)) {
                 // Grande carte bien visible, comme sur l'accueil des parents.
                 MapHeroCard(
-                    status = "Toi et ta famille sur la carte",
+                    status = "Ma famille",
                     online = 0,
                     total = 0,
                     onClick = { parentsOpen = true },
@@ -377,7 +379,7 @@ fun ChildSettingsScreen(
                     ok = config.canSeeParents && !accessExpired, fixLabel = "Relier", fix = onRelink,
                 ),
                 CheckItem(
-                    Icons.Default.Link, "Numéros des parents (SMS de SOS)",
+                    Icons.Default.Sms, "Numéros des parents (SMS de SOS)",
                     fr.kinwaypoint.app.service.SosSms.phones(context).size.let { n ->
                         if (n == 0) "Aucun parent n'a encore renseigné son numéro (Paramètres → Compte sur son téléphone)."
                         else "$n parent${if (n > 1) "s" else ""} prévenu${if (n > 1) "s" else ""} par SMS en cas de SOS."
@@ -397,16 +399,16 @@ fun ChildSettingsScreen(
                         when {
                             !config.isValid -> "Non configuré"
                             asleep -> "En sommeil"
-                            status.running -> "Actif · envoi toutes les ${config.intervalSeconds / 60} min"
+                            status.running -> "Actif · fréquence adaptée"
                             else -> "Arrêté"
                         }) { category = "tracking" }
-                    ChildCategoryRow(Icons.Default.Hearing, androidx.compose.ui.graphics.Color(0xFF8B5CF6), "Écoute en direct",
+                    ChildCategoryRow(Icons.Default.Hearing, AppTheme.colors.listen, "Écoute en direct",
                         when {
                             !allowListen -> "Désactivée"
                             !permissions.microphone || !permissions.overlay -> "Autorisations à donner"
                             else -> "Autorisée"
                         }) { category = "listen" }
-                    ChildCategoryRow(Icons.Default.Lock, Danger, "Sécurité", "Code PIN parent, mode de l'appareil") { category = "security" }
+                    ChildCategoryRow(Icons.Default.Lock, MaterialTheme.colorScheme.primary, "Sécurité", "Code PIN parent, mode de l'appareil") { category = "security" }
                     ChildCategoryRow(Icons.Default.Info, Muted, "À propos", "Version ${fr.kinwaypoint.app.BuildConfig.VERSION_NAME}") { category = "about" }
                 }
             }
@@ -703,7 +705,7 @@ fun StatusCard(status: TrackingStatusState, permissions: PermissionSnapshot) {
     val gradient = when {
         asleep -> listOf(Color(0xFF3B3F73), Color(0xFF6366F1))
         !status.running -> listOf(Color(0xFF6B6F86), Color(0xFF8A8EA6))
-        status.lastOk == false -> listOf(Color(0xFFF59F00), Color(0xFFFF7A59))
+        status.lastOk == false -> AppTheme.colors.warningGradient
         else -> AppTheme.colors.heroGradient
     }
 
@@ -749,10 +751,10 @@ fun StatusCard(status: TrackingStatusState, permissions: PermissionSnapshot) {
             if (status.running && status.boosting) HeroChip(Icons.Default.MyLocation, "suivi rapproché")
         }
         if (status.queued > 0) {
-            Text("${status.queued} position(s) gardée(s) en attendant le réseau", color = Color.White, style = MaterialTheme.typography.bodySmall)
+            Text(if (status.queued == 1) "1 position gardée en attendant le réseau" else "${status.queued} positions gardées en attendant le réseau", color = Color.White, style = MaterialTheme.typography.bodySmall)
         }
         if (status.lastOk == false && status.lastError != null) {
-            Text("Dernière erreur : ${status.lastError}", color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.bodySmall)
+            Text("${status.lastError}", color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.bodySmall)
         }
         if (!permissions.notifications) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -865,14 +867,17 @@ private fun ChildParentsMap(
     var places by remember { mutableStateOf<List<fr.kinwaypoint.app.net.Place>>(emptyList()) }
     var error by remember { mutableStateOf<String?>(null) }
 
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(api) {
         // Sans accès « Ma famille » (ancien QR code), la carte montre seulement « Moi ».
         if (!config.canSeeParents) return@LaunchedEffect
         while (true) {
+            // Rien à recharger tant que l'appli est en arrière-plan.
+            lifecycle.currentStateFlow.first { it.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) }
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 runCatching { api.members(config.viewerToken) }
             }.onSuccess { parents = it; error = null }
-                .onFailure { error = it.message ?: "Serveur injoignable" }
+                .onFailure { error = friendlyError(it, "Serveur injoignable") }
             // Lieux (maison, école…) partagés par les parents ; absents si non partagés.
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 runCatching { api.places(config.viewerToken) }

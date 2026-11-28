@@ -96,7 +96,7 @@ fun ConfigCodeDialog(
                     else -> null
                 }
                 if (problem != null) error = problem else onResult(cfg)
-            }.onFailure { error = it.message ?: "Configuration impossible à récupérer" }
+            }.onFailure { error = friendlyError(it, "Configuration impossible à récupérer") }
         }
     }
 

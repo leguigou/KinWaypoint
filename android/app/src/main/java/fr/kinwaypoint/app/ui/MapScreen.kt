@@ -77,6 +77,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
@@ -197,7 +199,7 @@ fun FamilyMapScreen(
     val density0 = LocalDensity.current
     val neededHeights = remember { androidx.compose.runtime.mutableStateMapOf<Long, Int>() }
     // Fiches de structure identique : la hauteur ne dépend plus de leur contenu.
-    val estimated = 200.dp
+    val estimated = 204.dp
     val maxCard = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.5f).dp
     val measured = entries.mapNotNull { neededHeights[it.id] }.maxOrNull()
     val cardHeight = (measured?.let { with(density0) { it.toDp() } } ?: estimated).coerceIn(150.dp, maxCard)
@@ -366,7 +368,8 @@ fun FamilyMapScreen(
         Row(
             modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            // 6 dp : jusqu'à 6 boutons tiennent sur un écran de 360 dp.
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             // Retour bien visible et facile à toucher (la gélule de titre, inutile, est retirée).
             RoundIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Retour", onClick = onBack)
@@ -626,6 +629,7 @@ private fun EntryCard(
                     color = battery?.let { batteryColor(it, charging) } ?: Muted,
                     modifier = Modifier.weight(1f),
                     iconTint = if (eco) EcoGreen else null,
+                    label = if (eco) "Batterie, économie d'énergie" else "Batterie",
                 )
                 val accuracy = if (entry.isMe) me?.accuracy?.toDouble() ?: position?.accuracy else position?.accuracy
                 MapStat(
@@ -633,18 +637,21 @@ private fun EntryCard(
                     text = accuracy?.takeIf { it > 0 }?.let { "± ${it.toInt()} m" } ?: "—",
                     color = accuracy?.takeIf { it > 0 }?.let { Color(accuracyColor(it)) } ?: Muted,
                     modifier = Modifier.weight(1f),
+                    label = "Précision",
                 )
                 MapStat(
                     icon = Icons.AutoMirrored.Filled.DirectionsWalk,
                     text = formatDistance(split.foot),
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f),
+                    label = "À pied aujourd'hui",
                 )
                 MapStat(
                     icon = Icons.Default.DirectionsCar,
                     text = formatDistance(split.vehicle),
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f),
+                    label = "En voiture aujourd'hui",
                 )
             }
         }
@@ -653,7 +660,7 @@ private fun EntryCard(
             FilledTonalButton(
                 onClick = { if (entry.isMe) onCenter() else actions.openMap(entry.latitude, entry.longitude, entry.name) },
                 shape = CircleShape,
-                modifier = Modifier.fillMaxWidth().height(44.dp),
+                modifier = Modifier.fillMaxWidth().height(48.dp),
             ) {
                 Icon(if (entry.isMe) Icons.Default.MyLocation else Icons.Default.Directions, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.size(8.dp))
@@ -665,9 +672,23 @@ private fun EntryCard(
 
 /** Un chiffre de la fiche carte : petit pictogramme + valeur, sur une ligne. */
 @Composable
-private fun MapStat(icon: ImageVector, text: String, color: Color, modifier: Modifier = Modifier, iconTint: Color? = null) {
-    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Icon(icon, contentDescription = null, tint = iconTint ?: if (color == MaterialTheme.colorScheme.onSurface) Muted else color, modifier = Modifier.size(16.dp))
-        Text(text, style = MaterialTheme.typography.labelLarge, color = color, maxLines = 1, softWrap = false)
+private fun MapStat(icon: ImageVector, text: String, color: Color, modifier: Modifier = Modifier, iconTint: Color? = null, label: String? = null) {
+    // label : ce que mesure le chiffre (« À pied », « Batterie »…), lu par le lecteur d'écran.
+    Row(
+        modifier.then(if (label != null) Modifier.semantics(mergeDescendants = true) { contentDescription = "$label : $text" } else Modifier),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Icon(icon, contentDescription = null, tint = iconTint ?: if (color == MaterialTheme.colorScheme.onSurface) Muted else color, modifier = Modifier.size(15.dp))
+        // Un peu plus petit et avec « … » si ça ne tient vraiment pas (« ± 120 m », « 12,3 km »).
+        Text(
+            text,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = color,
+            maxLines = 1,
+            softWrap = false,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+        )
     }
 }

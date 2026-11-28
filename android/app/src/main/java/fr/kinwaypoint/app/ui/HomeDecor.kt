@@ -168,7 +168,15 @@ fun MapHeroCard(status: String, online: Int, total: Int, onClick: () -> Unit, su
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Icon(Icons.Outlined.Map, contentDescription = null, tint = Color.White, modifier = Modifier.size(28.dp))
-                Text("Voir la carte", color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, maxLines = 1)
+                Text(
+                    "Voir la carte",
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
                 Box(
                     Modifier.size(30.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.2f)),
                     contentAlignment = Alignment.Center,
@@ -180,10 +188,10 @@ fun MapHeroCard(status: String, online: Int, total: Int, onClick: () -> Unit, su
                     if (total > 0) {
                         Box(Modifier.size(9.dp).clip(CircleShape).background(if (online > 0) Color(0xFF4ADE80) else Color.White.copy(alpha = 0.5f)))
                     }
-                    Text(status, color = Color.White.copy(alpha = 0.95f), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Text(status, color = Color.White.copy(alpha = 0.95f), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 }
                 subtitle?.let {
-                    Text(it, color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                    Text(it, color = Color.White.copy(alpha = 0.8f), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 }
             }
         }
@@ -219,9 +227,9 @@ fun WeeklyCard(onClick: () -> Unit) {
         ) {
             Box(
                 Modifier.size(58.dp).clip(RoundedCornerShape(18.dp))
-                    .background(Brush.linearGradient(listOf(Color(0xFFFFE7DA), Color(0xFFFFD3BE)))),
+                    .background(Brush.linearGradient(AppTheme.colors.weeklySoft)),
                 contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Default.BarChart, contentDescription = null, tint = Color(0xFFF2703A), modifier = Modifier.size(30.dp)) }
+            ) { Icon(Icons.Default.BarChart, contentDescription = null, tint = AppTheme.colors.weeklyIcon, modifier = Modifier.size(30.dp)) }
             Column(Modifier.weight(1f)) {
                 Text("Bilan de la semaine", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Text("Pas, objectif, distance, temps passé à l'école…", style = MaterialTheme.typography.bodySmall, color = Muted)

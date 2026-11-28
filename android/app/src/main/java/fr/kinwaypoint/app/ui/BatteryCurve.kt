@@ -233,7 +233,7 @@ fun BatteryDialog(
         val end = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli() - 1
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             runCatching { api.positions(token, member.id, dayStart, end) }
-        }.onSuccess { points = it }.onFailure { error = it.message ?: "Historique indisponible" }
+        }.onSuccess { points = it }.onFailure { error = friendlyError(it, "Historique indisponible") }
     }
 
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {

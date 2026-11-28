@@ -54,8 +54,9 @@ data class CheckItem(
 fun List<CheckItem>.problems() = count { !it.ok && !it.optional }
 
 /** Couleurs du dégradé : vert si tout va bien, orange s'il reste des points à corriger. */
+@Composable
 private fun checkupGradient(problems: Int) =
-    if (problems == 0) listOf(Color(0xFF12B886), Color(0xFF15AABF)) else listOf(Color(0xFFF59F00), Color(0xFFFF7A59))
+    if (problems == 0) AppTheme.colors.okGradient else AppTheme.colors.warningGradient
 
 private fun checkupHeadline(problems: Int) = when (problems) {
     0 -> "Tout est au vert"
@@ -170,7 +171,7 @@ fun CheckupDialog(title: String, items: List<CheckItem>, onDismiss: () -> Unit) 
                     }
                     // Fermer : croix ronde en haut à droite, toujours visible (même sur petit écran).
                     Box(
-                        Modifier.align(Alignment.Top).size(36.dp).clip(CircleShape)
+                        Modifier.align(Alignment.Top).size(44.dp).clip(CircleShape)
                             .background(Color.White.copy(alpha = 0.25f))
                             .clickable(onClickLabel = "Fermer", onClick = onDismiss),
                         contentAlignment = Alignment.Center,
