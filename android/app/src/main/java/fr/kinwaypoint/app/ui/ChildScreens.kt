@@ -74,6 +74,10 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
@@ -110,6 +114,7 @@ fun ChildHomeScreen(
     /** Relier ce téléphone (QR ou code), après le PIN parent. */
     onLink: () -> Unit = onOpenSettings,
 ) {
+    val asleep = rememberAsleep()
     val context = LocalContext.current
     var parentsOpen by remember { mutableStateOf(false) }
 
@@ -184,15 +189,6 @@ fun ChildHomeScreen(
                 StatusCard(status = status, permissions = permissions)
             }
 
-            // Transparence : ce que la famille voit de ce téléphone.
-            if (config.isValid && config.enabled) {
-                Text(
-                    "Ta famille voit : ta position, ta batterie, tes pas et l'heure de ton dernier déverrouillage.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Muted,
-                )
-            }
-
             // Écoute en direct en cours : l'enfant le voit toujours.
             val listening by fr.kinwaypoint.app.service.ListenService.active.collectAsState()
             if (listening) {
@@ -202,6 +198,53 @@ fun ChildHomeScreen(
                     container = SoftGreen,
                     icon = androidx.compose.material.icons.Icons.Default.Hearing,
                     tint = AppTheme.colors.success,
+                )
+            }
+
+            // SOS juste sous l'état du suivi : jamais besoin de faire défiler pour le trouver.
+            // Il marche toujours, même téléphone en sommeil.
+            if (config.isValid) {
+                SosHoldButton(
+                    onTrigger = {
+                        if (!permissions.fineLocation) {
+                            actions.requestLocation()
+                        } else {
+                            TrackingService.sos(context)
+                            Toast.makeText(context, "Alerte SOS déclenchée", Toast.LENGTH_LONG).show()
+                        }
+                    },
+                )
+                SosFeedback(status)
+            }
+
+            if (config.canSeeParents || (config.isValid && config.enabled)) {
+                // Grande carte bien visible, comme sur l'accueil des parents.
+                MapHeroCard(
+                    status = "Toi et ta famille sur la carte",
+                    online = 0,
+                    total = 0,
+                    onClick = { parentsOpen = true },
+                )
+            }
+
+            // En sommeil, rien ne part : pas de faux « message envoyé ».
+            if (config.isValid && config.enabled && !asleep) {
+                OutlinedButton(
+                    onClick = {
+                        TrackingService.checkIn(context)
+                        Toast.makeText(context, "Message envoyé à ta famille ✅", Toast.LENGTH_LONG).show()
+                    },
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                    shape = CircleShape,
+                ) { Text("✅ Je suis bien là") }
+            }
+
+            // Transparence : ce que la famille voit de ce téléphone.
+            if (config.isValid && config.enabled && !asleep) {
+                Text(
+                    "Ta famille voit : ta position, ta batterie, tes pas et l'heure de ton dernier déverrouillage.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Muted,
                 )
             }
 
@@ -226,42 +269,6 @@ fun ChildHomeScreen(
             }
 
             PermissionWarnings(permissions, actions)
-
-            if (config.canSeeParents || (config.isValid && config.enabled)) {
-                // Grande carte bien visible, comme sur l'accueil des parents.
-                MapHeroCard(
-                    status = "Toi et ta famille sur la carte",
-                    online = 0,
-                    total = 0,
-                    onClick = { parentsOpen = true },
-                )
-            }
-
-            if (config.isValid && config.enabled) {
-                OutlinedButton(
-                    onClick = {
-                        TrackingService.checkIn(context)
-                        Toast.makeText(context, "Message envoyé : tu es bien arrivé·e ✅", Toast.LENGTH_LONG).show()
-                    },
-                    modifier = Modifier.fillMaxWidth().height(52.dp),
-                    shape = CircleShape,
-                ) { Text("✅ Je suis bien arrivé·e") }
-            }
-
-            if (config.isValid) {
-                Spacer(Modifier.height(4.dp))
-                SosHoldButton(
-                    onTrigger = {
-                        if (!permissions.fineLocation) {
-                            actions.requestLocation()
-                        } else {
-                            TrackingService.sos(context)
-                            Toast.makeText(context, "Alerte SOS déclenchée", Toast.LENGTH_LONG).show()
-                        }
-                    },
-                )
-                SosFeedback(status)
-            }
 
             TextButton(onClick = onOpenSettings, modifier = Modifier.align(Alignment.CenterHorizontally)) {
                 Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -288,6 +295,7 @@ fun ChildSettingsScreen(
 ) {
     val asleep = rememberAsleep()
     val context = LocalContext.current
+    val accessExpired = remember(status.lastSentAt) { fr.kinwaypoint.app.service.RemoteActions.accessExpired(context) }
     val scope = rememberCoroutineScope()
 
     var confirmModeChange by remember { mutableStateOf(false) }
@@ -361,8 +369,12 @@ fun ChildSettingsScreen(
                 ),
                 CheckItem(
                     Icons.Default.Link, "Accès famille",
-                    if (config.canSeeParents) "Sonnerie, écoute et fréquence à distance possibles." else "Relie de nouveau avec le QR code pour les actions à distance.",
-                    ok = config.canSeeParents, fixLabel = "Relier", fix = onRelink,
+                    when {
+                        !config.canSeeParents -> "Relie de nouveau avec le QR code pour les actions à distance."
+                        accessExpired -> "Accès expiré : un parent doit relier ce téléphone de nouveau (QR code ou code)."
+                        else -> "Sonnerie, écoute et fréquence à distance possibles."
+                    },
+                    ok = config.canSeeParents && !accessExpired, fixLabel = "Relier", fix = onRelink,
                 ),
                 CheckItem(
                     Icons.Default.Link, "Numéros des parents (SMS de SOS)",
@@ -418,7 +430,15 @@ fun ChildSettingsScreen(
 
             PermissionWarnings(permissions, actions)
 
-            Button(
+            // En sommeil, « Démarrer » ne ferait rien : on explique plutôt comment le réveiller.
+            if (asleep) {
+                InfoCard(
+                    title = "Téléphone en sommeil",
+                    detail = "Un parent l'a désactivé (Paramètres → Famille sur son téléphone). Il se réveille tout seul dès qu'il est réactivé. Le SOS marche toujours.",
+                    container = AppTheme.colors.softPrimary,
+                    icon = Icons.Default.Bedtime,
+                )
+            } else Button(
                 onClick = {
                     when {
                         !config.isValid -> onRelink()
@@ -604,6 +624,12 @@ fun SosHoldButton(onTrigger: () -> Unit) {
                     .shadow(16.dp, CircleShape, ambientColor = colors.danger, spotColor = colors.danger)
                     .clip(CircleShape)
                     .background(Brush.linearGradient(colors.sosGradient))
+                    // Lecteur d'écran (TalkBack) : un appui long déclenche l'alerte, avec une description claire.
+                    .semantics {
+                        role = androidx.compose.ui.semantics.Role.Button
+                        contentDescription = "Bouton SOS. Appui long pour prévenir ta famille avec ta position."
+                        onLongClick(label = "Envoyer une alerte SOS") { trigger(); true }
+                    }
                     .pointerInput(Unit) {
                         detectTapGestures(
                             onPress = {

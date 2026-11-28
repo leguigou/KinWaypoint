@@ -399,7 +399,13 @@ fun ParentSettingsScreen(
                     color = Muted,
                 )
                 fun toggle(rule: fr.kinwaypoint.app.net.AlertRule, on: Boolean) = launchOp {
-                    withContext(Dispatchers.IO) { api.setAlertRule(config.token, rule, on) }
+                    withContext(Dispatchers.IO) {
+                        api.setAlertRule(config.token, rule, on)
+                        // Nouvelle règle « tous les appareils » : elle ne doit pas viser un membre en sommeil.
+                        if (on && members.any { it.hidden }) runCatching {
+                            api.syncAlertDevices(config.token, members.filter { !it.hidden }.map { it.id }, members.filter { it.hidden }.map { it.id })
+                        }
+                    }
                     rules = (rules.orEmpty() - rule.key) + if (on) setOf(rule.key) else emptySet()
                     // L'excès de vitesse a besoin d'une limite sur chaque appareil d'enfant.
                     if (rule == fr.kinwaypoint.app.net.AlertRule.OVERSPEED) {
@@ -478,6 +484,9 @@ fun ParentSettingsScreen(
             fun applyProximity(enabled: Boolean, meters: Int) = launchOp {
                 withContext(Dispatchers.IO) {
                     api.setAlertRule(config.token, fr.kinwaypoint.app.net.AlertRule.PROXIMITY, enabled)
+                    if (enabled && members.any { it.hidden }) runCatching {
+                        api.syncAlertDevices(config.token, members.filter { !it.hidden }.map { it.id }, members.filter { it.hidden }.map { it.id })
+                    }
                     api.setProximity(config.token, proximityChildren, ownDeviceId, if (enabled) meters else 0)
                 }
                 onProximityChange(proximity.copy(enabled = enabled, radiusMeters = meters))

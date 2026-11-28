@@ -234,7 +234,18 @@ demande pas de mise à jour. En cas de doute, mettre à jour.
     par l'interrupteur (`locateNow`). Côté serveur, `syncAlertDevices` passe
     les règles `kwRule` (sauf SOS) en `always = false` + liens vers les seuls
     appareils affichés tant qu'un membre est désactivé (sinon « pas de
-    nouvelles » partirait). Check-up : en sommeil = normal, pas « à corriger ».
+    nouvelles » partirait) ; depuis un administrateur, pour les règles de TOUS
+    les parents (`?all=true`), liens vérifiés avant de passer `always` à faux,
+    et relancé après chaque activation d'alerte. Check-up : en sommeil =
+    normal, pas « à corriger ». En sommeil, pas de bouton « bien là » ni
+    « Démarrer ». Nouvelle liaison ou changement de mode : `resetRemoteState()`
+    (plus de sommeil ni d'accès expiré hérités).
+    **Accès famille (jeton lecteur, 1 an)** : renouvelé 60 jours avant la fin
+    par l'appli d'un parent administrateur et posé dans l'attribut `kwViewer`
+    de chaque téléphone d'enfant (`shareViewerToken`), adopté par
+    `RemoteActions`. Un refus 401 marque l'accès expiré (check-up enfant).
+    `RemoteActions.check` est protégé par un `Mutex` ; `ownDevice` filtre par
+    `uniqueId` côté serveur.
 18. **SOS** : envoyé en `alarm=sos` (minuscules, comme `Position.ALARM_SOS`
     de Traccar et le modèle `alarm.vm`) ; en interne la file garde « SOS ».
     La règle de notification `AlertRule.SOS` est créée d'office par chaque
@@ -281,6 +292,11 @@ demande pas de mise à jour. En cas de doute, mettre à jour.
     secondes) — pas de colonne dans la `FixQueue`. Affiché côté parent
     (`MemberPosition.unlockAt`) ; l'accueil de l'enfant dit ce qui est
     partagé (transparence, jamais de suivi caché).
+
+24. **File d'envoi** : une position n'est écartée qu'après 10 refus 4xx du
+    serveur (`RejectedException`, hors 408/429) ; une panne (5xx, proxy,
+    coupure) n'écarte jamais rien, et une ligne avec `alarm` (SOS, bien
+    arrivé) n'est JAMAIS supprimée.
 
 ## Git
 

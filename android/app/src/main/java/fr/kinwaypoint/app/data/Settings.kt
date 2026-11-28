@@ -164,7 +164,8 @@ class SettingsRepository(private val context: Context) {
         val prefs = context.dataStore.data.first()
         val token = prefs[Keys.CHILD_VIEWER_TOKEN] ?: return null
         val expires = prefs[Keys.CHILD_VIEWER_EXPIRES] ?: 0L
-        return token.takeIf { expires - System.currentTimeMillis() > 30L * 24 * 3600 * 1000 }
+        // 60 jours de marge : les parents ont deux mois pour le renouveler sur les téléphones (kwViewer).
+        return token.takeIf { expires - System.currentTimeMillis() > 60L * 24 * 3600 * 1000 }
     }
 
     suspend fun cacheChildViewerToken(token: String, expires: Long) {
@@ -324,6 +325,16 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setMode(mode: AppMode) {
         context.dataStore.edit { prefs -> prefs[Keys.MODE] = mode.name }
+        resetRemoteState()
+    }
+
+    /**
+     * Repart d'un état propre (nouvelle liaison, changement de mode) : sinon un téléphone
+     * mis en sommeil avec un ancien accès resterait endormi pour toujours.
+     */
+    fun resetRemoteState() {
+        fr.kinwaypoint.app.service.Sleep.reset(context)
+        fr.kinwaypoint.app.service.RemoteActions.resetHealth(context)
     }
 
     suspend fun saveParent(config: ParentConfig) {

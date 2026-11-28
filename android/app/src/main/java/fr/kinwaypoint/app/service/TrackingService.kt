@@ -945,10 +945,13 @@ class TrackingService : Service(), LocationListener {
                 val token = pushTokenToSend()
                 val result = client.send(cfg.serverUrl, cfg.deviceId, entry.fix, token, lastUnlockAt())
                 if (result.isFailure) {
-                    // Garde-fou : une position refusée 10 fois de suite alors que le
-                    // réseau fonctionne est écartée, sinon elle bloquerait toute la file.
-                    if (entry.id == lastFailedId) failedCount++ else { lastFailedId = entry.id; failedCount = 1 }
-                    if (failedCount >= 10 && networkValidated()) {
+                    // Garde-fou : une position REFUSÉE par le serveur (4xx) 10 fois de suite est
+                    // écartée, sinon elle bloquerait toute la file. Une panne du serveur (5xx,
+                    // redémarrage, proxy) n'écarte jamais rien, et une alerte (SOS, bien arrivé)
+                    // n'est jamais jetée : elle partira quand le serveur répondra.
+                    val rejected = result.exceptionOrNull() is fr.kinwaypoint.app.net.RejectedException
+                    if (rejected && entry.id == lastFailedId) failedCount++ else if (rejected) { lastFailedId = entry.id; failedCount = 1 }
+                    if (rejected && entry.fix.alarm == null && failedCount >= 10) {
                         Log.w(TAG, "position ${entry.id} refusée 10 fois : écartée")
                         queue.remove(entry.id)
                         failedCount = 0
@@ -970,12 +973,6 @@ class TrackingService : Service(), LocationListener {
 
     private var lastFailedId = -1L
     private var failedCount = 0
-
-    private fun networkValidated(): Boolean = runCatching {
-        val cm = getSystemService(ConnectivityManager::class.java)
-        cm.getNetworkCapabilities(cm.activeNetwork)
-            ?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
-    }.getOrDefault(false)
 
     // --- Commandes à distance -----------------------------------------------------
 

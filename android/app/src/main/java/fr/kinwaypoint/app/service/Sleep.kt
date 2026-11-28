@@ -39,6 +39,12 @@ object Sleep {
         return state.asStateFlow()
     }
 
+    /** Nouvelle liaison ou changement de mode : le téléphone repart éveillé. */
+    fun reset(context: Context) {
+        prefs(context).edit().clear().apply()
+        state.value = false
+    }
+
     fun set(context: Context, asleep: Boolean) {
         prefs(context).edit().putBoolean(KEY_ASLEEP, asleep).apply()
         state.value = asleep

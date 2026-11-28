@@ -522,6 +522,13 @@ fun ParentHomeScreen(
                 runCatching { api.setProximity(config.token, children, ownDeviceId, proximityConfig.radiusMeters) }
             }
             runCatching { api.shareChildrenWithEachOther(config.token, members) }
+            // Accès famille des enfants renouvelé avant expiration (sinon, au bout d'un an, plus
+            // de sonnerie, d'écoute ni de réveil après une mise en sommeil). Administrateur seulement.
+            runCatching {
+                childViewerToken(repository, config)?.let { viewer ->
+                    api.shareViewerToken(config.token, members.filter { !it.isParent && it.id != ownDeviceId }.map { it.id }, viewer)
+                }
+            }
             // SMS de secours : le numéro de ce parent est inscrit sur chaque téléphone d'enfant.
             runCatching { api.shareSosPhone(config.token, members.filter { !it.isParent && it.id != ownDeviceId }.map { it.id }) }
             // Les autres parents voient toute la famille (appareils hors mode fantôme, et lieux).
@@ -735,6 +742,67 @@ fun ParentHomeScreen(
                 }
             }
 
+            // SOS en cours : tout en haut, avant tout le reste (jamais à chercher en faisant défiler).
+            if (newAlarms.isNotEmpty()) {
+                items(newAlarms, key = { "alarm-${it.id}" }) { alarm ->
+                    val member = members.firstOrNull { it.id == alarm.deviceId }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .shadow(12.dp, MaterialTheme.shapes.large, ambientColor = Danger, spotColor = Danger)
+                            .clip(MaterialTheme.shapes.large)
+                            .background(Brush.linearGradient(AppTheme.colors.alarmGradient))
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Box(
+                                Modifier.size(44.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.2f)),
+                                contentAlignment = Alignment.Center,
+                            ) { Icon(Icons.Default.Warning, contentDescription = null, tint = Color.White) }
+                            Column {
+                                Text(
+                                    "SOS — ${names[alarm.deviceId] ?: "Membre supprimé"}",
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.titleLarge,
+                                )
+                                Text("Déclenché le ${formatDateTime(alarm.time)}", color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        run {
+                            // Deux boutons de même largeur et même hauteur, textes courts sur une ligne.
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                member?.position?.let { p ->
+                                    Button(
+                                        onClick = { openMap(member.id) },
+                                        shape = CircleShape,
+                                        modifier = Modifier.weight(1f).height(48.dp),
+                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Danger),
+                                    ) {
+                                        Icon(Icons.Default.Map, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.size(6.dp))
+                                        Text("Voir", maxLines = 1, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                                OutlinedButton(
+                                    onClick = { scope.launch { repository.acknowledgeAlarm(alarm.id) } },
+                                    shape = CircleShape,
+                                    modifier = Modifier.weight(1f).height(48.dp),
+                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
+                                    border = androidx.compose.foundation.BorderStroke(1.5.dp, Color.White),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                                ) {
+                                    Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.size(6.dp))
+                                    Text("J'ai vu", maxLines = 1, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Grande carte « Voir la carte » : point d'entrée principal, avec un petit plan stylisé.
             item {
                 // Seuls les membres affichés comptent : un membre désactivé n'est ni « en ligne »
@@ -776,66 +844,6 @@ fun ParentHomeScreen(
                             Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.size(6.dp))
                             Text("J'ai vu")
-                        }
-                    }
-                }
-            }
-
-            if (newAlarms.isNotEmpty()) {
-                items(newAlarms, key = { "alarm-${it.id}" }) { alarm ->
-                    val member = members.firstOrNull { it.id == alarm.deviceId }
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .shadow(12.dp, MaterialTheme.shapes.large, ambientColor = Danger, spotColor = Danger)
-                            .clip(MaterialTheme.shapes.large)
-                            .background(Brush.linearGradient(AppTheme.colors.alarmGradient))
-                            .padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Box(
-                                Modifier.size(44.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.2f)),
-                                contentAlignment = Alignment.Center,
-                            ) { Icon(Icons.Default.Warning, contentDescription = null, tint = Color.White) }
-                            Column {
-                                Text(
-                                    "SOS — ${names[alarm.deviceId] ?: "Appareil ${alarm.deviceId}"}",
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.titleLarge,
-                                )
-                                Text("Déclenché le ${formatDateTime(alarm.time)}", color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                        run {
-                            // Deux boutons de même largeur et même hauteur, textes courts sur une ligne.
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                member?.position?.let { p ->
-                                    Button(
-                                        onClick = { openMap(member.id) },
-                                        shape = CircleShape,
-                                        modifier = Modifier.weight(1f).height(48.dp),
-                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Danger),
-                                    ) {
-                                        Icon(Icons.Default.Map, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(Modifier.size(6.dp))
-                                        Text("Voir", maxLines = 1, fontWeight = FontWeight.SemiBold)
-                                    }
-                                }
-                                OutlinedButton(
-                                    onClick = { scope.launch { repository.acknowledgeAlarm(alarm.id) } },
-                                    shape = CircleShape,
-                                    modifier = Modifier.weight(1f).height(48.dp),
-                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
-                                    border = androidx.compose.foundation.BorderStroke(1.5.dp, Color.White),
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                                ) {
-                                    Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.size(6.dp))
-                                    Text("J'ai vu", maxLines = 1, fontWeight = FontWeight.SemiBold)
-                                }
-                            }
                         }
                     }
                 }

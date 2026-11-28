@@ -189,6 +189,13 @@ Un serveur **Traccar** collecte, stocke et déclenche les alertes.
   nouvelles »). **Le bouton SOS marche toujours** : il réveille le téléphone
   pour 2 h et l'alerte s'affiche partout. Il faut que le téléphone ait l'accès
   famille (QR code récent), sinon il ne peut pas lire qu'il est désactivé.
+  Cet accès (valable un an) est renouvelé automatiquement par l'appli d'un
+  parent administrateur ; s'il expire, le check-up de l'enfant le signale.
+- **SOS jamais perdu** : une alerte en attente d'envoi n'est jamais
+  abandonnée, même si le serveur est en panne plusieurs heures. Le bandeau
+  SOS est tout en haut de l'accueil des parents, et le bouton SOS juste sous
+  l'état du suivi sur le téléphone de l'enfant (utilisable aussi avec le
+  lecteur d'écran TalkBack).
 - **Check-up du téléphone** (Paramètres, en tête) : connexion au serveur,
   notifications autorisées, téléphone inscrit aux alertes, alerte SOS active,
   et, si la position est partagée, suivi actif et autorisations.

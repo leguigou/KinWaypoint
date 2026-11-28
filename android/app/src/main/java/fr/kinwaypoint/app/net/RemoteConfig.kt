@@ -200,6 +200,8 @@ data class RemoteConfig(
     /** Range la configuration reçue dans les réglages. Le suivi n'est PAS démarré automatiquement. */
     suspend fun applyTo(repository: SettingsRepository) {
         child?.let { c ->
+            // Nouvelle liaison : plus de sommeil ni d'accès expiré hérités de l'ancienne.
+            repository.resetRemoteState()
             val current = repository.config.first()
             repository.save(
                 current.copy(

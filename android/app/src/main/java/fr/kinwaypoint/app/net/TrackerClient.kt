@@ -76,9 +76,16 @@ class TrackerClient {
 
         http.newCall(request).execute().use { response ->
             if (!response.isSuccessful) {
-                error("HTTP ${response.code}")
+                // 4xx (hors délai dépassé / trop de requêtes) : le serveur a lu la position
+                // et la refuse. Tout le reste (5xx, proxy, coupure) est passager.
+                val code = response.code
+                if (code in 400..499 && code != 408 && code != 429) throw RejectedException(code)
+                error("HTTP $code")
             }
             response.body?.string().orEmpty().trim()
         }
     }
 }
+
+/** Position refusée par le serveur lui-même (erreur 4xx), pas une panne passagère. */
+class RejectedException(val code: Int) : Exception("HTTP $code")

@@ -43,7 +43,7 @@ data class Member(
     val order: Int? = null,
     /** Cadences de suivi réglées par les parents, ou null = valeurs par défaut du téléphone. */
     val cadence: Cadence? = null,
-    /** Désactivé par un parent (attribut kwHidden) : masqué de l'accueil et de la carte, suivi inchangé. */
+    /** Désactivé par un parent (attribut kwHidden) : masqué partout, son téléphone se met en sommeil (Sleep). */
     val hidden: Boolean = false,
     /** Économie d'énergie sévère sous ce niveau de batterie (%), 0 = jamais (attribut kwSaverBelow). */
     val saverBelow: Int = 0,
@@ -628,7 +628,7 @@ class TraccarApi(baseUrl: String) {
 
     /**
      * Désactive (masque) un membre pour toute la famille : attribut kwHidden.
-     * Son téléphone continue d'envoyer ses positions et les alertes restent actives.
+     * Son téléphone le lit (RemoteActions) et se met en sommeil : plus rien ne part, sauf un SOS.
      */
     fun setHidden(token: String, id: Long, hidden: Boolean) {
         updateAttributes(token, id) { attrs -> if (hidden) attrs.put("kwHidden", true) else attrs.remove("kwHidden") }
@@ -827,7 +827,9 @@ class TraccarApi(baseUrl: String) {
 
     /** L'appareil de CE téléphone (nom, attributs), vu avec le jeton parent ou lecteur. */
     fun ownDevice(token: String, uniqueId: String): JSONObject? {
-        val devices = getArray(token, url("api/devices"))
+        // Filtré par le serveur : lu toutes les 3 s pendant une sonnerie, inutile de
+        // retélécharger toute la famille à chaque fois.
+        val devices = getArray(token, url("api/devices").newBuilder().addQueryParameter("uniqueId", uniqueId).build())
         return (0 until devices.length()).map { devices.getJSONObject(it) }
             .firstOrNull { it.optString("uniqueId") == uniqueId }
     }
@@ -897,7 +899,10 @@ class TraccarApi(baseUrl: String) {
      * Les règles créées à la main sur le serveur (sans kwRule) ne sont pas touchées.
      */
     fun syncAlertDevices(token: String, visibleIds: List<Long>, hiddenIds: List<Long>) {
-        val array = getArray(token, url("api/notifications"))
+        // Administrateur : les règles de TOUS les parents (all=true), sinon un parent qui ouvre
+        // peu l'appli garderait des règles fausses. Compte non administrateur : ses règles.
+        val array = runCatching { getArray(token, url("api/notifications").newBuilder().addQueryParameter("all", "true").build()) }
+            .getOrElse { getArray(token, url("api/notifications")) }
         val always = hiddenIds.isEmpty()
         for (i in 0 until array.length()) {
             val rule = array.getJSONObject(i)
@@ -907,8 +912,17 @@ class TraccarApi(baseUrl: String) {
             fun permission(deviceId: Long) = JSONObject().put("deviceId", deviceId).put("notificationId", id)
                 .toString().toRequestBody("application/json".toMediaType())
             if (!always) {
-                // Liens d'abord : la règle ne doit jamais se retrouver sans appareil, même un instant.
-                visibleIds.forEach { d -> runCatching { authorized(token, Request.Builder().url(url("api/permissions")).post(permission(d))).close() } }
+                // Liens d'abord, et vérifiés : si un seul échoue, la règle reste « tous les
+                // appareils » (un « pas de nouvelles » de trop vaut mieux qu'aucune alerte).
+                val linked = visibleIds.all { d ->
+                    runCatching {
+                        authorized(token, Request.Builder().url(url("api/permissions")).post(permission(d))).use { r ->
+                            // 400 : lien déjà présent.
+                            r.isSuccessful || r.code == 400
+                        }
+                    }.getOrDefault(false)
+                }
+                if (!linked) continue
                 hiddenIds.forEach { d -> runCatching { authorized(token, Request.Builder().url(url("api/permissions")).delete(permission(d))).close() } }
             }
             if (rule.optBoolean("always") != always) {
@@ -988,6 +1002,25 @@ class TraccarApi(baseUrl: String) {
      * lit et le garde pour envoyer un SMS au moment d'un SOS, même sans
      * Internet. Chaque parent ne touche que sa propre entrée.
      */
+    /**
+     * Renouvellement de l'accès famille des enfants : le jeton lecteur (valable un an,
+     * renouvelé par l'appli d'un parent administrateur 60 jours avant la fin) est posé
+     * dans l'attribut kwViewer de chaque téléphone d'enfant, qui l'adopte à sa lecture
+     * suivante (RemoteActions), tant que l'ancien marche encore. C'est le même jeton que
+     * celui déjà présent sur chaque téléphone d'enfant : rien de nouveau n'est exposé.
+     */
+    fun shareViewerToken(token: String, childIds: List<Long>, viewerToken: String) {
+        childIds.forEach { id ->
+            val device = getObject(token, url("api/devices/$id"))
+            val attrs = device.optJSONObject("attributes") ?: JSONObject()
+            // Déjà à jour : pas de réécriture (PUT complet) à chaque ouverture de l'accueil.
+            if (attrs.optString("kwViewer") == viewerToken) return@forEach
+            attrs.put("kwViewer", viewerToken)
+            device.put("attributes", attrs)
+            putObject(token, url("api/devices/$id"), device.toString())
+        }
+    }
+
     fun shareSosPhone(token: String, childIds: List<Long>) {
         val user = ownUser(token)
         val userId = user.getLong("id").toString()

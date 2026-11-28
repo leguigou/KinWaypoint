@@ -7,6 +7,8 @@ import fr.kinwaypoint.app.data.SettingsRepository
 import fr.kinwaypoint.app.net.AudioRelay
 import fr.kinwaypoint.app.net.TraccarApi
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Demandes d'un parent pour CE téléphone (faire sonner, écoute en direct),
@@ -24,12 +26,35 @@ object RemoteActions {
     private const val TAG = "KinWaypoint"
     private const val MAX_AGE_MS = 3 * 60_000L
     @Volatile private var lastCheck = 0L
+    // Une seule lecture à la fois (réveil Firebase, sonnerie toutes les 3 s, après un envoi) :
+    // deux lectures simultanées lançaient deux fois la même écoute, et la 2e coupait la 1re.
+    private val lock = Mutex()
+    private const val PREFS = "remote_actions"
+    private const val KEY_AUTH_FAILED = "authFailedAt"
+
+    /**
+     * Accès famille refusé par le serveur (jeton lecteur expiré ou révoqué) : le téléphone
+     * ne lit plus rien à distance, ni la réactivation après une mise en sommeil. Affiché
+     * dans le check-up de l'enfant (« Relier de nouveau »).
+     */
+    fun accessExpired(context: Context): Boolean =
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(KEY_AUTH_FAILED, 0L) > 0L
+
+    /** Nouvelle liaison ou changement de mode : on repart d'un état propre. */
+    fun resetHealth(context: Context) {
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY_AUTH_FAILED).apply()
+    }
 
     /**
      * À appeler au réveil Firebase (force = true), après chaque envoi de position et,
      * en sommeil, par le chien de garde (seule façon de savoir qu'on a été réactivé).
      */
     suspend fun check(context: Context, force: Boolean = false) {
+        if (!force && System.currentTimeMillis() - lastCheck < 60_000L) return
+        lock.withLock { checkLocked(context, force) }
+    }
+
+    private suspend fun checkLocked(context: Context, force: Boolean) {
         val now = System.currentTimeMillis()
         if (!force && now - lastCheck < 60_000L) return
         lastCheck = now
@@ -42,11 +67,27 @@ object RemoteActions {
             tracking.canSeeParents -> tracking.apiUrl to tracking.viewerToken
             else -> return
         }
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val device = runCatching { TraccarApi(apiUrl).ownDevice(token, tracking.deviceId) }
-            .onFailure { Log.w(TAG, "demandes à distance illisibles : ${it.message}") }
+            .onFailure {
+                Log.w(TAG, "demandes à distance illisibles : ${it.message}")
+                if (it is fr.kinwaypoint.app.net.AuthException) prefs.edit().putLong(KEY_AUTH_FAILED, now).apply()
+            }
             .getOrNull() ?: return
+        prefs.edit().remove(KEY_AUTH_FAILED).apply()
         val attrs = device.optJSONObject("attributes") ?: org.json.JSONObject()
-        val prefs = context.getSharedPreferences("remote_actions", Context.MODE_PRIVATE)
+
+        // Accès famille renouvelé par un parent avant expiration (attribut kwViewer) :
+        // sans lui, le téléphone ne pourrait plus rien lire au bout d'un an, pas même
+        // sa réactivation après une mise en sommeil.
+        val freshViewer = attrs.optString("kwViewer")
+        if (freshViewer.isNotBlank() && repository.mode.first() == AppMode.CHILD) {
+            val cfg = repository.config.first()
+            if (cfg.viewerToken != freshViewer) {
+                repository.save(cfg.copy(viewerToken = freshViewer))
+                Log.i(TAG, "accès famille renouvelé par un parent")
+            }
+        }
 
         // SMS de secours : numéros des parents et prénom, gardés pour un SOS sans Internet.
         SosSms.remember(context.applicationContext, device.optString("name"), attrs.optString("kwSosPhones"))
