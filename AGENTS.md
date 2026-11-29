@@ -129,6 +129,9 @@ demande pas de mise à jour. En cas de doute, mettre à jour.
   tirées du thème pour rester lisible en mode sombre.
 - Tracés sur la carte : bouton bascule `Timeline` (`RoundIconButton(active = …)`,
   rempli quand actif), préférence `traces` du fichier `map` ; coupé = aucun tracé.
+- Sens des tracés : calque `traces-arrows` (chevrons blancs `traceArrow()`
+  posés le long de la ligne, `SYMBOL_PLACEMENT_LINE`) ; les points d'un tracé
+  restent dans l'ordre chronologique, sinon les flèches s'inversent.
 - Vue satellite : calque raster `SATELLITE_LAYER` (orthophotos IGN,
   Géoplateforme WMTS, sans clé) ajouté par `prepareLayers` sous le premier
   calque de texte du fond, masqué par défaut ; `KinMapState.satellite` /
