@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.Eco
 import androidx.compose.material.icons.filled.Sms
@@ -763,6 +764,8 @@ fun StatusCard(status: TrackingStatusState, permissions: PermissionSnapshot) {
             if (status.running && status.boosting) HeroChip(Icons.Default.MyLocation, "suivi rapproché")
             // Économie d'énergie visible sur le téléphone lui-même (et sa raison) : la feuille verte
             // côté parents n'apparaît qu'avec la position suivante.
+            // En veille dans un lieu connu : aucune mesure, Android prévient à la sortie.
+            status.parkedAt?.let { place -> if (status.running) HeroChip(Icons.Default.Home, "à $place · veille") }
             if (status.running && status.eco) {
                 HeroChip(
                     Icons.Default.Eco,

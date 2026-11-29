@@ -198,6 +198,12 @@ Un serveur **Traccar** collecte, stocke et déclenche les alertes.
   famille (QR code récent), sinon il ne peut pas lire qu'il est désactivé.
   Cet accès (valable un an) est renouvelé automatiquement par l'appli d'un
   parent administrateur ; s'il expire, le check-up de l'enfant le signale.
+- **Localisation plus économe (services de Google)** : position « fusionnée »
+  (Wi-Fi, antennes, GPS seulement si besoin) ; **veille dans un lieu connu**
+  (maison, école…) : plus aucune mesure tant qu'on y reste, Android prévient à
+  la sortie (contrôle léger toutes les 30 min par sécurité) ; « à pied / en
+  voiture / immobile » reconnus par le téléphone au lieu de l'accéléromètre.
+  Sans les services Google, l'ancien fonctionnement (GPS + réseau) reste.
 - **Téléphone mal réglé visible à distance** : la carte d'un enfant signale
   « Position pas en « Toujours autoriser » », « Optimisation de la batterie
   encore active », notifications coupées, localisation éteinte ou appli à

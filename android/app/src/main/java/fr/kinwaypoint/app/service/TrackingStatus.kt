@@ -36,6 +36,8 @@ data class TrackingStatusState(
     val paused: Boolean = false,
     /** Heure de reprise du suivi (ms) pendant une pause programmée. */
     val pauseUntil: Long? = null,
+    /** En veille dans ce lieu connu (Android surveille la sortie), ou null. */
+    val parkedAt: String? = null,
 )
 
 /** État partagé entre le service de suivi et l'interface (volontairement simple). */

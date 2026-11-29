@@ -396,6 +396,29 @@ demande pas de mise à jour. En cas de doute, mettre à jour.
     un envoi par minute (`BATCH_MS`) ; un SOS, « bien là », la batterie faible et
     une actualisation demandée partent tout de suite.
 
+33. **Localisation de Google** (`service/PlayLocation.kt`, dépendance
+    `play-services-location`) — toujours avec repli si Play Services manque :
+    - **Position fusionnée** (`registerFused`) : précise à la cadence du moment
+      en déplacement (+ légère chaque minute pour repérer la voiture), légère
+      (`BALANCED`) à l'arrêt et en économie. Échec → `useFused = false` et
+      retour définitif au GPS + réseau (`LocationManager`).
+    - **Veille dans un lieu connu** (`maybePark` à l'entrée en mode arrêt) :
+      Wi-Fi du lieu ou position bien dedans → géorepérage de SORTIE (rayon
+      max(rayon, 100 m) + 50 m, `PlaceExitReceiver` → `leftPlace`) et plus
+      aucune mesure ; pas, capteur de mouvement et marche ignorés. Contrôle
+      léger toutes les 30 min (`checkParked`, position réseau : hors du lieu →
+      réveil, sinon signe de vie avec la position d'arrêt). Réveil aussi par :
+      voiture reconnue, Wi-Fi du lieu perdu, actualisation demandée, « bien
+      là », SOS. Lieux gardés sur le téléphone par `RemoteActions` (6 h,
+      `PlayLocation.savePlaces`). Exige la position « Toujours ».
+    - **Activité** (`ActivityReceiver` → `onActivity`, autorisation « Activité
+      physique ») : voiture → `vehicleActivity` ; marche / course / vélo →
+      départ ; immobile → mode arrêt. Active, elle remplace l'accéléromètre
+      (`watchPhoneMotion` ne l'allume plus).
+    PendingIntent MUTABLES (Android 12+), récepteurs non exportés. À valider
+    sur de vrais téléphones (délais de sortie de zone variables : souvent
+    1 à 3 min, parfois plus).
+
 ## Git
 
 - Travailler sur la branche indiquée par la session ; ne jamais réécrire

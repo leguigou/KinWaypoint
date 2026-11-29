@@ -81,6 +81,12 @@ class TrackingService : Service(), LocationListener {
         /** L'enfant signale « je suis bien arrivé·e ». */
         const val ACTION_CHECKIN = "fr.kinwaypoint.app.action.CHECKIN"
         /** Notification balayée par l'utilisateur : on la réaffiche (le suivi continue). */
+        const val ACTION_LEFT_PLACE = "fr.kinwaypoint.app.action.LEFT_PLACE"
+        const val ACTION_ACTIVITY = "fr.kinwaypoint.app.action.ACTIVITY"
+        private const val EXTRA_ACTIVITY = "activity"
+        private const val EXTRA_ENTER = "enter"
+        /** En veille dans un lieu connu : un contrôle léger (réseau) toutes les 30 min. */
+        private const val PARK_CHECK_MS = 30 * 60 * 1000L
         /** Notification balayée par l'utilisateur : on la laisse disparaître (plus de réaffichage). */
         const val ACTION_RESHOW = "fr.kinwaypoint.app.action.RESHOW"
         // Nouveau canal « discret » : l'importance d'un canal existant ne peut plus être
@@ -148,9 +154,16 @@ class TrackingService : Service(), LocationListener {
 
         fun checkIn(context: Context) = deliver(context, ACTION_CHECKIN)
 
-        private fun deliver(context: Context, action: String) {
+        /** Android signale la sortie du lieu connu où le téléphone était en veille. */
+        fun leftPlace(context: Context) = deliver(context, ACTION_LEFT_PLACE)
+
+        /** Activité reconnue par le téléphone (DetectedActivity), début ou fin. */
+        fun activityChanged(context: Context, type: Int, enter: Boolean) =
+            deliver(context, ACTION_ACTIVITY) { putExtra(EXTRA_ACTIVITY, type).putExtra(EXTRA_ENTER, enter) }
+
+        private fun deliver(context: Context, action: String, extras: Intent.() -> Unit = {}) {
             if (Sleep.isAsleep(context)) return
-            val intent = Intent(context, TrackingService::class.java).setAction(action)
+            val intent = Intent(context, TrackingService::class.java).setAction(action).apply(extras)
             // Service déjà au premier plan : simple startService (autorisé depuis l'arrière-plan).
             runCatching {
                 if (TrackingStatus.state.value.running) context.startService(intent)
@@ -227,6 +240,11 @@ class TrackingService : Service(), LocationListener {
     private var motionSensor: Sensor? = null
     private val motionListener = object : TriggerEventListener() {
         override fun onTrigger(event: TriggerEvent?) {
+            // En veille dans un lieu : bouger dans la maison ne relance rien (c'est la sortie qui compte).
+            if (parkedAt != null) {
+                motionSensor?.let { sensor -> runCatching { sensorManager?.requestTriggerSensor(this, sensor) } }
+                return
+            }
             Log.i(TAG, "mouvement détecté par le capteur")
             if (still) enterMoving()
         }
@@ -263,6 +281,8 @@ class TrackingService : Service(), LocationListener {
 
     /** Accéléromètre écouté seulement hors mode « à l'arrêt » (là, le capteur de mouvement suffit). */
     private fun watchPhoneMotion(on: Boolean) {
+        // Activité reconnue par Android (marche, voiture, immobile) : l'accéléromètre est inutile.
+        if (on && activityActive) return
         val sensor = accelerometer ?: return
         if (on == accelWatching) return
         accelWatching = on
@@ -324,6 +344,190 @@ class TrackingService : Service(), LocationListener {
     private val ecoSchedule: Boolean get() = scheduleMode() == fr.kinwaypoint.app.net.SlotMode.ECO
     /** Économie d'énergie : jamais quand le téléphone est branché. */
     private val eco: Boolean get() = !pluggedIn && (ecoWifi || ecoBattery || ecoSchedule)
+
+    // --- Localisation de Google : position fusionnée, veille dans un lieu, activité ------
+
+    /** Client de position « fusionnée » (null sans Play Services : ancien fonctionnement). */
+    private val fused by lazy {
+        if (PlayLocation.available(this)) com.google.android.gms.location.LocationServices.getFusedLocationProviderClient(this) else null
+    }
+    /** Repasse définitivement au GPS brut si la position fusionnée échoue sur ce téléphone. */
+    @Volatile private var useFused = true
+    private val fusedPrecise = com.google.android.gms.location.LocationListener { onLocationChanged(it) }
+    private val fusedLight = com.google.android.gms.location.LocationListener { onLocationChanged(it) }
+
+    /**
+     * Demandes de position fusionnée, calquées sur l'ancien choix GPS / réseau :
+     * précise à la cadence du moment en déplacement (plus une légère chaque minute pour
+     * repérer un départ en voiture), légère (Wi-Fi / antennes) à l'arrêt et en économie.
+     */
+    @SuppressLint("MissingPermission")
+    private fun registerFused(): Boolean {
+        val client = fused ?: return false
+        val interval = currentIntervalMs
+        val balanced = com.google.android.gms.location.Priority.PRIORITY_BALANCED_POWER_ACCURACY
+        val high = com.google.android.gms.location.Priority.PRIORITY_HIGH_ACCURACY
+        fun request(priority: Int, every: Long) = com.google.android.gms.location.LocationRequest.Builder(priority, every).build()
+        val requests = when {
+            eco && !inVehicle -> listOf(fusedLight to request(balanced, interval))
+            still -> listOf(fusedLight to request(balanced, interval))
+            else -> buildList {
+                add(fusedPrecise to request(high, interval))
+                if (!eco && interval > 60_000L) add(fusedLight to request(balanced, 60_000L))
+            }
+        }
+        return try {
+            requests.forEach { (listener, r) ->
+                client.requestLocationUpdates(r, listener, Looper.getMainLooper()).addOnFailureListener { e ->
+                    Log.w(TAG, "position fusionnée indisponible : retour au GPS", e)
+                    useFused = false
+                    mainHandler.post { registerLocation() }
+                }
+            }
+            true
+        } catch (e: SecurityException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "position fusionnée impossible : retour au GPS", e)
+            useFused = false
+            false
+        }
+    }
+
+    /** Lieu connu où le téléphone est en veille (Android surveille la sortie), ou null. */
+    @Volatile private var parkedAt: PlayLocation.KnownPlace? = null
+    private var lastParkCheckElapsed = 0L
+
+    private fun distanceTo(location: Location, place: PlayLocation.KnownPlace): Float {
+        val result = FloatArray(1)
+        Location.distanceBetween(location.latitude, location.longitude, place.latitude, place.longitude, result)
+        return result[0]
+    }
+
+    /**
+     * Immobile dans un lieu connu (Wi-Fi du lieu, ou position bien à l'intérieur) : plus
+     * aucune mesure, Android prévient à la sortie. Un contrôle léger toutes les 30 min
+     * vérifie quand même qu'on y est toujours (et fait un signe de vie).
+     */
+    @SuppressLint("MissingPermission")
+    private fun maybePark() {
+        if (parkedAt != null || paused || !still || !PlayLocation.canUseGeofences(this)) return
+        val here = best ?: lastQueuedLocation ?: return
+        val ssid = readWifiName()
+        val place = PlayLocation.knownPlaces(this).firstOrNull { p ->
+            (p.ssid != null && ssid != null && p.ssid.equals(ssid, ignoreCase = true)) ||
+                (here.accuracy <= maxOf(100.0, p.radius) && distanceTo(here, p) <= p.radius)
+        } ?: return
+        val request = com.google.android.gms.location.GeofencingRequest.Builder()
+            .setInitialTrigger(0) // déjà dedans : seule la sortie compte
+            .addGeofence(PlayLocation.exitGeofence(place))
+            .build()
+        try {
+            com.google.android.gms.location.LocationServices.getGeofencingClient(this)
+                .addGeofences(request, PlayLocation.exitIntent(this))
+                .addOnSuccessListener {
+                    mainHandler.post {
+                        if (still && parkedAt == null && !paused) {
+                            parkedAt = place
+                            lastParkCheckElapsed = SystemClock.elapsedRealtime()
+                            Log.i(TAG, "veille dans un lieu connu jusqu'à la sortie")
+                            TrackingStatus.update { it.copy(parkedAt = place.name) }
+                            registerLocation()
+                        }
+                    }
+                }
+                .addOnFailureListener { Log.w(TAG, "veille dans le lieu impossible", it) }
+        } catch (e: SecurityException) {
+            Log.w(TAG, "veille dans le lieu refusée", e)
+        }
+    }
+
+    /** Sortie du lieu (ou demande de position, SOS, voiture…) : le suivi normal reprend. */
+    private fun unpark(reason: String) {
+        if (parkedAt == null) return
+        parkedAt = null
+        runCatching { com.google.android.gms.location.LocationServices.getGeofencingClient(this).removeGeofences(PlayLocation.exitIntent(this)) }
+        Log.i(TAG, "fin de la veille dans le lieu ($reason)")
+        TrackingStatus.update { it.copy(parkedAt = null) }
+        enterMoving()
+        registerLocation()
+    }
+
+    /** Contrôle léger en veille : position réseau ; hors du lieu → réveil, sinon signe de vie. */
+    @SuppressLint("MissingPermission")
+    private fun checkParked() {
+        lastParkCheckElapsed = SystemClock.elapsedRealtime()
+        val client = fused ?: return
+        try {
+            client.getCurrentLocation(com.google.android.gms.location.Priority.PRIORITY_BALANCED_POWER_ACCURACY, null)
+                .addOnSuccessListener { location ->
+                    mainHandler.post {
+                        val place = parkedAt ?: return@post
+                        if (location != null && distanceTo(location, place) > maxOf(place.radius, 100.0) + 50.0 + location.accuracy) {
+                            unpark("contrôle : hors du lieu")
+                        } else {
+                            // Toujours là : la position d'arrêt repart avec l'heure actuelle (pas le bruit réseau).
+                            (snapTo ?: lastQueuedLocation ?: location)?.let { enqueue(Location(it).apply { time = System.currentTimeMillis() }, alarm = null) }
+                        }
+                    }
+                }
+        } catch (e: SecurityException) {
+            Log.w(TAG, "contrôle en veille refusé", e)
+        }
+    }
+
+    /** Reconnaissance d'activité active : remplace l'accéléromètre. */
+    @Volatile private var activityActive = false
+    /** En voiture d'après Android (en plus de la vitesse mesurée). */
+    @Volatile private var vehicleActivity = false
+
+    @SuppressLint("MissingPermission")
+    private fun startActivityUpdates() {
+        if (activityActive || !PlayLocation.canUseActivity(this)) return
+        try {
+            com.google.android.gms.location.ActivityRecognition.getClient(this)
+                .requestActivityTransitionUpdates(
+                    com.google.android.gms.location.ActivityTransitionRequest(PlayLocation.transitions()),
+                    PlayLocation.activityIntent(this),
+                )
+                .addOnSuccessListener {
+                    mainHandler.post {
+                        activityActive = true
+                        watchPhoneMotion(false)
+                        Log.i(TAG, "activité reconnue par Android : accéléromètre coupé")
+                    }
+                }
+                .addOnFailureListener { Log.w(TAG, "reconnaissance d'activité indisponible", it) }
+        } catch (e: SecurityException) {
+            Log.w(TAG, "reconnaissance d'activité refusée", e)
+        }
+    }
+
+    /** Début / fin d'une activité reconnue par Android. */
+    private fun onActivity(type: Int, enter: Boolean) {
+        when (type) {
+            com.google.android.gms.location.DetectedActivity.IN_VEHICLE -> {
+                vehicleActivity = enter
+                if (enter) unpark("en voiture")
+                if (!paused) updateVehicle(enter)
+            }
+            com.google.android.gms.location.DetectedActivity.WALKING,
+            com.google.android.gms.location.DetectedActivity.RUNNING,
+            com.google.android.gms.location.DetectedActivity.ON_BICYCLE -> {
+                // Marcher dans la maison ne compte pas : en veille, seule la sortie du lieu réveille.
+                if (enter && parkedAt == null && !paused) {
+                    if (still) enterMoving()
+                    movementDetected()
+                }
+            }
+            com.google.android.gms.location.DetectedActivity.STILL -> {
+                if (enter && !inVehicle && !still && !paused) {
+                    Log.i(TAG, "immobile d'après Android")
+                    enterStill()
+                }
+            }
+        }
+    }
 
     // --- Plages horaires (pause la nuit, économie à l'école…) ------------------------
 
@@ -406,6 +610,9 @@ class TrackingService : Service(), LocationListener {
                     if (paused && SystemClock.elapsedRealtime() - lastQueuedElapsed > HEARTBEAT_MS) {
                         lastKnownLocation()?.let { enqueue(it, alarm = null) }
                     }
+                    if (!paused && parkedAt != null && SystemClock.elapsedRealtime() - lastParkCheckElapsed >= PARK_CHECK_MS) {
+                        checkParked()
+                    }
                 }
                 delay(60_000)
             }
@@ -469,8 +676,8 @@ class TrackingService : Service(), LocationListener {
      * et on resserre le suivi pendant 5 min pour mesurer la vitesse.
      */
     private fun movementDetected() {
-        // Pause programmée : un mouvement (se retourner dans son lit…) ne relance rien.
-        if (paused) return
+        // Pause programmée ou veille dans un lieu : un mouvement sur place ne relance rien.
+        if (paused || parkedAt != null) return
         val now = SystemClock.elapsedRealtime()
         boostUntilElapsed = now + BOOST_DURATION_MS
         // Nouveau mouvement : 2 min de mesures rapprochées pour mesurer la vitesse.
@@ -526,7 +733,7 @@ class TrackingService : Service(), LocationListener {
         lastStepTotal = total
         // Sur le Wi-Fi de la box : les pas dans la maison ne comptent pas ; c'est la
         // perte du Wi-Fi qui signale un départ (sans réveiller le GPS pour rien).
-        if (ecoWifi) return
+        if (ecoWifi || parkedAt != null) return
         // « À l'arrêt » et la personne se remet à marcher : on repart tout de suite.
         if (still && stepsAtStill >= 0 && total - stepsAtStill >= STEPS_TO_WAKE) {
             Log.i(TAG, "pas détectés : fin du mode à l'arrêt")
@@ -584,6 +791,8 @@ class TrackingService : Service(), LocationListener {
 
         // Wi-Fi perdu (on s'éloigne de la box) : retour au suivi normal aussitôt.
         override fun onLost(network: Network) {
+            // En veille reconnue par le Wi-Fi du lieu : Wi-Fi perdu = on s'en va peut-être.
+            if (parkedAt?.ssid != null) mainHandler.post { unpark("Wi-Fi du lieu perdu") }
             if (onBoxWifi) {
                 onBoxWifi = false
                 mainHandler.post { updateEco() }
@@ -686,7 +895,7 @@ class TrackingService : Service(), LocationListener {
         // réglage reçu, « bien là ») ne la refait pas apparaître. Ces demandes arrivent par
         // startService (service déjà lancé), sans obligation de repasser au premier plan.
         val quietWake = started && dismissed &&
-            intent?.action in setOf(ACTION_PING, ACTION_RELOAD, ACTION_CHECKIN)
+            intent?.action in setOf(ACTION_PING, ACTION_RELOAD, ACTION_CHECKIN, ACTION_LEFT_PLACE, ACTION_ACTIVITY)
         if (!quietWake) try {
             val notification = buildNotification(notificationText)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -720,6 +929,7 @@ class TrackingService : Service(), LocationListener {
         } else {
             // Autorisation « activité physique » accordée après coup : le podomètre démarre.
             startStepsIfAllowed()
+            if (!activityActive) startActivityUpdates()
         }
 
         when (intent?.action) {
@@ -730,6 +940,8 @@ class TrackingService : Service(), LocationListener {
             ACTION_SOS -> triggerSos()
             ACTION_PING -> sendNow(alarm = null)
             ACTION_CHECKIN -> sendNow(alarm = "general")
+            ACTION_LEFT_PLACE -> unpark("sortie du lieu")
+            ACTION_ACTIVITY -> onActivity(intent.getIntExtra(EXTRA_ACTIVITY, -1), intent.getBooleanExtra(EXTRA_ENTER, false))
         }
         return START_STICKY
     }
@@ -761,6 +973,7 @@ class TrackingService : Service(), LocationListener {
                 registerNetwork()
                 startStepsIfAllowed()
                 watchPhoneMotion(!eco && !paused)
+                startActivityUpdates()
                 startScheduleWatch()
             }
             flush()
@@ -776,8 +989,16 @@ class TrackingService : Service(), LocationListener {
     private fun registerLocation() {
         try {
             runCatching { locationManager.removeUpdates(this) }
+            fused?.let { f -> runCatching { f.removeLocationUpdates(fusedPrecise); f.removeLocationUpdates(fusedLight) } }
             // Pause programmée (ex. la nuit) : aucune demande de position.
             if (paused) return
+            // En veille dans un lieu connu : Android surveille la sortie, aucune mesure ici.
+            if (parkedAt != null) return
+            // Position « fusionnée » de Google (plus économe) ; sinon GPS + réseau comme avant.
+            if (useFused && registerFused()) {
+                if (best == null) lastKnownLocation()?.let { onLocationChanged(it) }
+                return
+            }
 
             val enabled = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
                 .filter { runCatching { locationManager.isProviderEnabled(it) }.getOrDefault(false) }
@@ -854,7 +1075,7 @@ class TrackingService : Service(), LocationListener {
         // Voiture seulement sur une mesure précise (GPS, ≤ 50 m) : à l'arrêt, les positions
         // réseau (± 100 m et plus) « sautent » d'une antenne à l'autre et donnaient une fausse
         // vitesse de voiture à la maison… ce qui coupait l'économie d'énergie et rallumait le GPS.
-        updateVehicle(kmh != null && kmh > fr.kinwaypoint.app.motion.MotionAnalyzer.VEHICLE_KMH && location.accuracy <= 50f)
+        updateVehicle((kmh != null && kmh > fr.kinwaypoint.app.motion.MotionAnalyzer.VEHICLE_KMH && location.accuracy <= 50f) || vehicleActivity)
         checkProbeEnded()
 
         updateMotion(location)
@@ -967,6 +1188,8 @@ class TrackingService : Service(), LocationListener {
         motionSensor?.let { sensor ->
             runCatching { sensorManager?.requestTriggerSensor(motionListener, sensor) }
         }
+        // Immobile dans un lieu connu (maison, école…) : veille jusqu'à la sortie.
+        maybePark()
     }
 
     private fun enterMoving() {
@@ -1059,8 +1282,10 @@ class TrackingService : Service(), LocationListener {
      * alarm = "general" : « je suis bien arrivé·e ».
      */
     private fun sendNow(alarm: String?) {
-        // Actualisation demandée par un parent ou « bien là » : la pause est levée 2 min.
+        // Actualisation demandée par un parent ou « bien là » : la pause est levée 2 min,
+        // et la veille dans un lieu aussi (une vraie mesure fraîche part).
         overridePause(2 * 60_000L)
+        unpark("position demandée")
         if (still) enterMoving()
         sendNextImmediately = true
         val known = best ?: lastKnownLocation()
@@ -1074,8 +1299,9 @@ class TrackingService : Service(), LocationListener {
     // --- SOS ------------------------------------------------------------------
 
     private fun triggerSos() {
-        // Un SOS lève toute pause programmée pendant 2 h.
+        // Un SOS lève toute pause programmée pendant 2 h, et la veille dans un lieu.
         overridePause(2 * 3600_000L)
+        unpark("SOS")
         val now = System.currentTimeMillis()
         TrackingStatus.update { it.copy(sosPending = true, sosDeliveredAt = null) }
 
@@ -1367,6 +1593,11 @@ class TrackingService : Service(), LocationListener {
             runCatching { TrackingWatchdog.checkSoon(applicationContext) }
         }
         runCatching { locationManager.removeUpdates(this) }
+        fused?.let { f -> runCatching { f.removeLocationUpdates(fusedPrecise); f.removeLocationUpdates(fusedLight) } }
+        if (parkedAt != null) runCatching { com.google.android.gms.location.LocationServices.getGeofencingClient(this).removeGeofences(PlayLocation.exitIntent(this)) }
+        if (activityActive) runCatching {
+            com.google.android.gms.location.ActivityRecognition.getClient(this).removeActivityTransitionUpdates(PlayLocation.activityIntent(this))
+        }
         motionSensor?.let { sensor -> runCatching { sensorManager?.cancelTriggerSensor(motionListener, sensor) } }
         stepCounter.stop()
         watchPhoneMotion(false)

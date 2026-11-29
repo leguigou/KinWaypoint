@@ -142,6 +142,14 @@ object RemoteActions {
             TrackingService.reload(context.applicationContext)
         }
 
+        // Lieux connus (maison, école…) gardés sur le téléphone, toutes les 6 h au plus : en
+        // veille dans l'un d'eux, Android prévient à la sortie (moins de mesures, moins de batterie).
+        if (now - PlayLocation.placesSavedAt(app) > 6 * 3600 * 1000L) {
+            runCatching { TraccarApi(apiUrl).places(token) }.onSuccess { places ->
+                PlayLocation.savePlaces(app, places.map { PlayLocation.KnownPlace(it.id, it.name, it.latitude, it.longitude, it.radius, it.ssid) })
+            }
+        }
+
         // Arrêt de la sonnerie demandé par un parent (plus récent que la demande de sonner).
         val ring = attrs.optLong("kwRing", 0L)
         val ringStop = attrs.optLong("kwRingStop", 0L)

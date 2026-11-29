@@ -99,6 +99,14 @@
             android:name=".service.StopRingReceiver"
             android:exported="false" />
 
+        <!-- Sortie d'un lieu connu (géorepérage d'Android) et activité (marche, voiture). -->
+        <receiver
+            android:name=".service.PlaceExitReceiver"
+            android:exported="false" />
+        <receiver
+            android:name=".service.ActivityReceiver"
+            android:exported="false" />
+
         <receiver
             android:name=".service.BootReceiver"
             android:enabled="true"
