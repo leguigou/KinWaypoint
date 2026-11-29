@@ -1039,12 +1039,8 @@ class TrackingService : Service(), LocationListener {
                 sosDeliveredAt = if (fix.alarm != null) now else it.sosDeliveredAt,
             )
         }
-        notify(
-            when {
-                fix.alarm != null -> "Alerte SOS reçue par le serveur"
-                else -> "Position envoyée · ${fix.battery}%"
-            },
-        )
+        // Texte stable (sans pourcentage) : la notification n'est plus redessinée à chaque envoi.
+        notify(if (fix.alarm != null) "Alerte SOS reçue par le serveur" else "Position partagée avec ta famille")
     }
 
     private fun onSendFailure(error: Throwable?) {
@@ -1054,7 +1050,7 @@ class TrackingService : Service(), LocationListener {
         // À l'écran (y compris côté enfant) : message simple, sans adresse du serveur.
         val shown = fr.kinwaypoint.app.ui.friendlyError(error, "Envoi impossible pour le moment")
         TrackingStatus.update { it.copy(lastOk = false, lastError = shown, queued = waiting) }
-        notify(if (waiting <= 1) "Hors ligne — envoi dès le retour du réseau" else "Hors ligne — $waiting positions en attente")
+        notify("Hors ligne — envoi dès le retour du réseau")
         scheduleRetry()
     }
 
@@ -1164,6 +1160,8 @@ class TrackingService : Service(), LocationListener {
     private var runningSince = 0L
 
     private fun notify(text: String) {
+        // Même texte : rien à redessiner (la notification permanente reste calme et silencieuse).
+        if (text == notificationText) return
         notificationText = text
         val manager = getSystemService(NotificationManager::class.java)
         manager.notify(NOTIFICATION_ID, buildNotification(text))

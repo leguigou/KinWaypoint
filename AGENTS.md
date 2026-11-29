@@ -344,6 +344,16 @@ demande pas de mise à jour. En cas de doute, mettre à jour.
     avant : un lien déjà présent est sans effet. Ne jamais remettre un envoi
     systématique par appareil × lieu × parent à chaque ouverture.
 
+28. **Notifications sur le téléphone d'un enfant : le strict minimum.**
+    Autorisées : la notification permanente du suivi (obligatoire, canal
+    IMPORTANCE_LOW, texte stable, redessinée seulement si le texte change),
+    la mise à jour disponible, la sonnerie à distance (le temps de l'arrêter)
+    et l'écoute en direct (transparence, jamais masquée). Les alertes de la
+    famille (SOS, lieux, batterie…) sont réservées au mode parent : le jeton
+    Firebase n'est déclaré qu'en mode parent (`MainActivity`) et `PushService`
+    n'affiche rien hors mode parent. Ne pas ajouter d'autre notification côté
+    enfant (rappel, conseil, statut…) : l'afficher dans l'appli à la place.
+
 ## Git
 
 - Travailler sur la branche indiquée par la session ; ne jamais réécrire
