@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.ui.draw.alpha
@@ -173,6 +174,7 @@ fun ParentSettingsScreen(
     var busy by remember { mutableStateOf(false) }
     var colorFor by remember { mutableStateOf<Member?>(null) }
     var memberSheetFor by remember { mutableStateOf<Member?>(null) }
+    var scheduleFor by remember { mutableStateOf<Member?>(null) }
     var customColorFor by remember { mutableStateOf<Member?>(null) }
     var goalFor by remember { mutableStateOf<Member?>(null) }
     var addingParent by remember { mutableStateOf(false) }
@@ -816,6 +818,29 @@ fun ParentSettingsScreen(
         }
     }
 
+    // Plages horaires d'un membre (pause la nuit, économie à l'école…).
+    scheduleFor?.let { selected ->
+        val others = children.filter { it.id != selected.id && it.id != ownDeviceId && !it.hidden }
+        ScheduleSheet(
+            member = selected,
+            otherChildren = others.size,
+            onDismiss = { scheduleFor = null },
+            onSave = { slots, applyToOthers ->
+                scheduleFor = null
+                launchOp {
+                    withContext(Dispatchers.IO) {
+                        (listOf(selected) + if (applyToOthers) others else emptyList()).forEach { target ->
+                            api.setSchedule(config.token, target.id, slots)
+                            // Réveil : le téléphone lit ses nouvelles plages tout de suite.
+                            runCatching { api.locateNow(config.token, target.id) }
+                        }
+                    }
+                    onMembersChanged()
+                }
+            },
+        )
+    }
+
     // Fiche d'un membre : affichage / sommeil, fréquence, objectif de pas, couleur.
     memberSheetFor?.let { selected ->
         val m = members.firstOrNull { it.id == selected.id } ?: selected
@@ -876,6 +901,17 @@ fun ParentSettingsScreen(
                     }
                     MemberSettingRow(Icons.Default.Palette, "Couleur", "Avatar, tracé et historique", swatch = profileColor(m.name, m.color)) {
                         memberSheetFor = null; colorFor = m
+                    }
+                    MemberSettingRow(
+                        Icons.Default.Schedule,
+                        "Plages horaires",
+                        when (m.schedule.size) {
+                            0 -> "Aucune · suivi normal toute la journée"
+                            1 -> m.schedule.first().let { (if (it.mode == fr.kinwaypoint.app.net.SlotMode.PAUSE) "Pause " else "Économie ") + it.label() }
+                            else -> "${m.schedule.size} plages (pause, économie)"
+                        },
+                    ) {
+                        memberSheetFor = null; scheduleFor = m
                     }
                 }
             }

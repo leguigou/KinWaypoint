@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Eco
 import androidx.compose.foundation.layout.width
@@ -1102,7 +1103,7 @@ private fun MemberCard(
                     )
                     if (isMe) Text("Moi", style = MaterialTheme.typography.bodyMedium, color = Muted)
                 }
-                MemberStatusLine(member.online, position?.fixTime)
+                MemberStatusLine(member.online, position?.fixTime, pausedUntil = member.pausedUntil())
             }
             IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Default.MoreVert, contentDescription = "Actions pour ${member.name}", tint = Muted)
@@ -1270,7 +1271,22 @@ private fun MemberCard(
  * 3 min » en gris, en orange au-delà de 15 min, en rouge au-delà d'1 h.
  */
 @Composable
-private fun MemberStatusLine(online: Boolean, fixTime: Long?) {
+private fun MemberStatusLine(online: Boolean, fixTime: Long?, pausedUntil: Long? = null) {
+    // Pause programmée (ex. la nuit) : pas d'alarme « hors ligne », on dit quand ça reprend.
+    if (pausedUntil != null) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(Icons.Default.Bedtime, contentDescription = null, tint = AppTheme.colors.listen, modifier = Modifier.size(14.dp))
+            Text(
+                if (pausedUntil == Long.MAX_VALUE) "En pause" else "En pause · reprise à ${formatHourMinute(pausedUntil)}",
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.SemiBold,
+                color = AppTheme.colors.listen,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+        return
+    }
     val stateColor = if (online) Ok else Idle
     val ageColor = when {
         fixTime == null -> Muted

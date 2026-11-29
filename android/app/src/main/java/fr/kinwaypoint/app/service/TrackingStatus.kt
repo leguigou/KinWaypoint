@@ -30,8 +30,12 @@ data class TrackingStatusState(
     val boosting: Boolean = false,
     /** Économie d'énergie active (Wi-Fi d'une box, ou batterie sous le seuil). */
     val eco: Boolean = false,
-    /** Raison de l'économie : « wifi » (Wi-Fi d'une box) ou « battery » (sous le seuil). */
+    /** Raison de l'économie : « wifi » (Wi-Fi d'une box), « battery » (sous le seuil) ou « schedule » (plage horaire). */
     val ecoReason: String? = null,
+    /** Pause programmée par un parent (ex. la nuit) : GPS coupé, pas d'envoi automatique. */
+    val paused: Boolean = false,
+    /** Heure de reprise du suivi (ms) pendant une pause programmée. */
+    val pauseUntil: Long? = null,
 )
 
 /** État partagé entre le service de suivi et l'interface (volontairement simple). */

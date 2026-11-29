@@ -364,6 +364,23 @@ demande pas de mise à jour. En cas de doute, mettre à jour.
     n'affiche rien hors mode parent. Ne pas ajouter d'autre notification côté
     enfant (rappel, conseil, statut…) : l'afficher dans l'appli à la place.
 
+29. **Plages horaires de suivi** (`net/TrackingSchedule.kt`, testées par
+    `TrackingScheduleTest`) : attribut `kwSchedule` de l'appareil (JSON
+    `[{mode: pause|eco, days: [1..7], from, to}]`, minutes, fin ≤ début = passe
+    minuit), posé par `setSchedule` depuis la fiche du membre (`ScheduleSheet`,
+    suggestions Nuit / École, « appliquer aux autres enfants »), lu par
+    `RemoteActions` (`TrackingConfig.schedule`). Dans `TrackingService` :
+    PAUSE = aucune demande de position, capteur de mouvement coupé, positions
+    et mouvements ignorés, un signe de vie toutes les 45 min avec la DERNIÈRE
+    position connue (aucune mesure) pour éviter « pas de nouvelles » ; ECO =
+    économie forcée (`ecoSchedule`, raison « schedule »). La pause l'emporte.
+    Dérogations : actualisation / « bien là » 2 min, SOS 2 h
+    (`overridePause`). Vérification chaque minute (`startScheduleWatch`) et
+    alarme « même en veille » à la borne suivante (`scheduleBoundaryAlarm`,
+    ACTION_RELOAD). Côté parent : « En pause · reprise à 07:00 » au lieu de
+    « Hors ligne » (`Member.pausedUntil`) ; côté enfant : bandeau « Pause
+    programmée » (transparence).
+
 ## Git
 
 - Travailler sur la branche indiquée par la session ; ne jamais réécrire

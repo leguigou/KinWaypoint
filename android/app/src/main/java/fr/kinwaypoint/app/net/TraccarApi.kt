@@ -47,7 +47,18 @@ data class Member(
     val hidden: Boolean = false,
     /** Économie d'énergie sévère sous ce niveau de batterie (%), 0 = jamais (attribut kwSaverBelow). */
     val saverBelow: Int = 0,
-)
+    /** Plages horaires de suivi (pause, économie), attribut kwSchedule. */
+    val schedule: List<TrackingSlot> = emptyList(),
+) {
+    /** Pause programmée en cours (ex. la nuit) et heure de reprise (ms), ou null. */
+    fun pausedUntil(now: java.time.LocalDateTime = java.time.LocalDateTime.now()): Long? {
+        val day = now.dayOfWeek.value
+        val minute = now.hour * 60 + now.minute
+        if (TrackingSchedule.modeAt(schedule, day, minute) != SlotMode.PAUSE) return null
+        val left = TrackingSchedule.minutesUntilChange(schedule, day, minute) ?: return Long.MAX_VALUE
+        return System.currentTimeMillis() + left * 60_000L
+    }
+}
 
 /**
  * Cadences d'envoi des positions (secondes) : normale, en mouvement (déplacement
@@ -382,6 +393,7 @@ class TraccarApi(baseUrl: String) {
                 order = d.optJSONObject("attributes")?.takeIf { it.has("kwOrder") }?.optInt("kwOrder"),
                 hidden = d.optJSONObject("attributes")?.optBoolean("kwHidden", false) == true,
                 saverBelow = d.optJSONObject("attributes")?.optInt("kwSaverBelow", 0) ?: 0,
+                schedule = TrackingSchedule.parse(d.optJSONObject("attributes")?.optString("kwSchedule")),
                 cadence = d.optJSONObject("attributes")?.let { a ->
                     val n = a.optInt("kwIntNormal", 0); val m = a.optInt("kwIntMoving", 0); val s = a.optInt("kwIntStill", 0)
                     if (n > 0 && m > 0 && s > 0) Cadence(n, m, s) else null
@@ -935,6 +947,13 @@ class TraccarApi(baseUrl: String) {
             )
         }
         return locateNow(token, deviceId)
+    }
+
+    /** Plages horaires de suivi d'un appareil (vide = aucune), lues par le téléphone (RemoteActions). */
+    fun setSchedule(token: String, deviceId: Long, slots: List<TrackingSlot>) {
+        updateAttributes(token, deviceId) { attrs ->
+            if (slots.isEmpty()) attrs.remove("kwSchedule") else attrs.put("kwSchedule", TrackingSchedule.toJson(slots))
+        }
     }
 
     /** Fin d'écoute : la demande (salle + secret du micro) est effacée de l'appareil. */

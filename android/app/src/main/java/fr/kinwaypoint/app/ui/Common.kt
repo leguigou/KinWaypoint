@@ -54,6 +54,10 @@ class PlatformActions(
     val openNotificationSettings: () -> Unit = openAppSettings,
 )
 
+/** « 07:00 » : heure courte (reprise d'une pause programmée…). */
+fun formatHourMinute(millis: Long): String =
+    SimpleDateFormat("HH:mm", Locale.FRANCE).format(Date(millis))
+
 fun formatTime(millis: Long): String =
     SimpleDateFormat("HH:mm:ss", Locale.FRANCE).format(Date(millis))
 

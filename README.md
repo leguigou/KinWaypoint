@@ -198,6 +198,14 @@ Un serveur **Traccar** collecte, stocke et déclenche les alertes.
   famille (QR code récent), sinon il ne peut pas lire qu'il est désactivé.
   Cet accès (valable un an) est renouvelé automatiquement par l'appli d'un
   parent administrateur ; s'il expire, le check-up de l'enfant le signale.
+- **Plages horaires de suivi**, comme des réveils (Paramètres → Famille →
+  fiche du membre → Plages horaires) : jours + heures, en **pause** (la nuit :
+  GPS coupé, rien n'est envoyé, juste un signe de vie léger pour éviter
+  « pas de nouvelles ») ou en **économie** (heures d'école : position par le
+  réseau, envois espacés). Suggestions « Nuit » et « École », et application
+  aux autres enfants en un geste. Le SOS, « bien là » et l'actualisation
+  demandée par un parent marchent toujours. L'accueil parent affiche « En
+  pause · reprise à 07:00 », le téléphone de l'enfant « Pause programmée ».
 - **Pas de notification pour ses propres arrivées et départs** : chaque parent
   n'est prévenu que des autres membres (les autres parents, eux, sont toujours
   prévenus de ses arrivées s'ils ont l'alerte). Ses propres passages ne sont

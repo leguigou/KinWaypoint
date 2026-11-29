@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.Eco
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -697,6 +698,7 @@ fun StatusCard(status: TrackingStatusState, permissions: PermissionSnapshot) {
     val asleep = rememberAsleep()
     val (icon, title) = when {
         asleep -> Icons.Default.Bedtime to "En sommeil"
+        status.running && status.paused -> Icons.Default.NightsStay to "Pause programmée"
         !status.running -> Icons.Default.PauseCircle to "Suivi arrêté"
         status.lastOk == false -> Icons.Default.CloudOff to "En attente de réseau"
         status.lastSentAt == null -> Icons.Default.MyLocation to "Recherche d'une position…"
@@ -705,6 +707,7 @@ fun StatusCard(status: TrackingStatusState, permissions: PermissionSnapshot) {
     }
     val gradient = when {
         asleep -> listOf(Color(0xFF3B3F73), Color(0xFF6366F1))
+        status.running && status.paused -> listOf(Color(0xFF3B3F73), Color(0xFF7C4DE0))
         !status.running -> listOf(Color(0xFF6B6F86), Color(0xFF8A8EA6))
         status.lastOk == false -> AppTheme.colors.warningGradient
         else -> AppTheme.colors.heroGradient
@@ -731,7 +734,15 @@ fun StatusCard(status: TrackingStatusState, permissions: PermissionSnapshot) {
                 }
             }
         }
-        if (asleep) {
+        if (!asleep && status.running && status.paused) {
+            // Pause programmée par un parent (ex. la nuit) : on dit quand ça reprend.
+            Text(
+                (status.pauseUntil?.let { "Reprise à ${formatHourMinute(it)}. " } ?: "") +
+                    "Ta famille a programmé une pause : rien n'est envoyé. Le bouton SOS marche toujours.",
+                color = Color.White,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        } else if (asleep) {
             // Transparence : on dit clairement pourquoi rien ne part, et que le SOS reste possible.
             Text(
                 "Un parent a désactivé ce téléphone : il n'envoie plus rien (ni position, ni pas, ni alertes). " +
@@ -753,7 +764,14 @@ fun StatusCard(status: TrackingStatusState, permissions: PermissionSnapshot) {
             // Économie d'énergie visible sur le téléphone lui-même (et sa raison) : la feuille verte
             // côté parents n'apparaît qu'avec la position suivante.
             if (status.running && status.eco) {
-                HeroChip(Icons.Default.Eco, if (status.ecoReason == "wifi") "économie · Wi-Fi de la maison" else "économie · batterie faible")
+                HeroChip(
+                    Icons.Default.Eco,
+                    when (status.ecoReason) {
+                        "wifi" -> "économie · Wi-Fi de la maison"
+                        "schedule" -> "économie · plage horaire"
+                        else -> "économie · batterie faible"
+                    },
+                )
             }
         }
         if (status.queued > 0) {

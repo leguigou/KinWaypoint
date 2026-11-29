@@ -107,6 +107,8 @@ class TrackingService : Service(), LocationListener {
         private const val BOOST_INTERVAL_MS = 15_000L
         /** Mesures rapprochées après un départ, le temps de savoir si c'est à pied ou en voiture. */
         private const val PROBE_MS = 2 * 60 * 1000L
+        /** Pause programmée : un signe de vie au plus toutes les 45 min (sans mesure). */
+        private const val HEARTBEAT_MS = 45 * 60 * 1000L
         /** Sans vitesse de voiture depuis 3 min (feu, bouchon, parking) : plus « en voiture ». */
         private const val VEHICLE_GRACE_MS = 3 * 60 * 1000L
         /** Au-delà de cette marge d'erreur (m), une position est « grossière » (antennes, Wi-Fi lointain). */
@@ -316,8 +318,97 @@ class TrackingService : Service(), LocationListener {
     }.getOrDefault(false)
     /** Économie « batterie » : sous le seuil réglé par les parents (0 = jamais). */
     private val ecoBattery: Boolean get() = (config?.saverBelow ?: 0).let { t -> t > 0 && lastBatteryLevel in 1..t }
+    /** Économie « plage horaire » (ex. heures d'école), réglée par un parent. */
+    private val ecoSchedule: Boolean get() = scheduleMode() == fr.kinwaypoint.app.net.SlotMode.ECO
     /** Économie d'énergie : jamais quand le téléphone est branché. */
-    private val eco: Boolean get() = !pluggedIn && (ecoWifi || ecoBattery)
+    private val eco: Boolean get() = !pluggedIn && (ecoWifi || ecoBattery || ecoSchedule)
+
+    // --- Plages horaires (pause la nuit, économie à l'école…) ------------------------
+
+    @Volatile private var slots: List<fr.kinwaypoint.app.net.TrackingSlot> = emptyList()
+    /** Dérogation à la pause (horloge système) : actualisation demandée, « bien là » (2 min), SOS (2 h). */
+    @Volatile private var pauseOverrideUntil = 0L
+    private var scheduleJob: Job? = null
+    private var pausedApplied = false
+
+    private fun scheduleMode(): fr.kinwaypoint.app.net.SlotMode? {
+        if (slots.isEmpty()) return null
+        val now = java.time.LocalDateTime.now()
+        return fr.kinwaypoint.app.net.TrackingSchedule.modeAt(slots, now.dayOfWeek.value, now.hour * 60 + now.minute)
+    }
+
+    /** En pause programmée maintenant (hors dérogation). */
+    private val paused: Boolean
+        get() = scheduleMode() == fr.kinwaypoint.app.net.SlotMode.PAUSE && SystemClock.elapsedRealtime() >= pauseOverrideUntil
+
+    /** Lève la pause quelques instants (ou 2 h pour un SOS) et relance les mesures. */
+    private fun overridePause(durationMs: Long) {
+        pauseOverrideUntil = maxOf(pauseOverrideUntil, SystemClock.elapsedRealtime() + durationMs)
+        if (pausedApplied) applySchedule()
+    }
+
+    /**
+     * Applique la plage horaire en cours. Pause : plus aucune demande de position ni
+     * capteur de mouvement (le podomètre, puce dédiée quasi gratuite, continue).
+     */
+    private fun applySchedule() {
+        val now = paused
+        val minutes = java.time.LocalDateTime.now().let { fr.kinwaypoint.app.net.TrackingSchedule.minutesUntilChange(slots, it.dayOfWeek.value, it.hour * 60 + it.minute) }
+        TrackingStatus.update {
+            it.copy(paused = now, pauseUntil = if (now && minutes != null) System.currentTimeMillis() + minutes * 60_000L else null)
+        }
+        if (now != pausedApplied) {
+            pausedApplied = now
+            Log.i(TAG, if (now) "pause programmée : suivi en veille" else "fin de la pause programmée")
+            if (now) watchPhoneMotion(false) else if (!still && !eco) watchPhoneMotion(true)
+            if (started) registerLocation()
+        }
+        updateEco()
+        scheduleBoundaryAlarm(minutes)
+    }
+
+    /**
+     * Réveil à la prochaine borne de plage (ex. 7 h) : Android peut retarder une simple
+     * attente quand le téléphone dort ; une alarme « même en veille » le réveille.
+     */
+    private fun scheduleBoundaryAlarm(minutes: Int?) {
+        val alarms = getSystemService(android.app.AlarmManager::class.java) ?: return
+        val intent = PendingIntent.getService(
+            this, 7, Intent(this, TrackingService::class.java).setAction(ACTION_RELOAD),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        if (minutes == null) {
+            alarms.cancel(intent)
+            return
+        }
+        runCatching {
+            alarms.setAndAllowWhileIdle(
+                android.app.AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                SystemClock.elapsedRealtime() + minutes * 60_000L + 5_000L,
+                intent,
+            )
+        }
+    }
+
+    /**
+     * Toutes les minutes : changement de plage, et pendant une pause, un signe de vie
+     * toutes les 45 min (dernière position connue, AUCUNE mesure) pour que le serveur ne
+     * déclare pas le téléphone muet (« pas de nouvelles »).
+     */
+    private fun startScheduleWatch() {
+        scheduleJob?.cancel()
+        scheduleJob = scope.launch {
+            while (true) {
+                withContext(Dispatchers.Main) {
+                    applySchedule()
+                    if (paused && SystemClock.elapsedRealtime() - lastQueuedElapsed > HEARTBEAT_MS) {
+                        lastKnownLocation()?.let { enqueue(it, alarm = null) }
+                    }
+                }
+                delay(60_000)
+            }
+        }
+    }
     private var ecoApplied = false
 
     /**
@@ -330,9 +421,11 @@ class TrackingService : Service(), LocationListener {
         val now = eco
         if (now == ecoApplied) return
         ecoApplied = now
-        Log.i(TAG, if (now) "économie d'énergie (${if (ecoWifi) "Wi-Fi d'une box" else "batterie faible"})" else "fin de l'économie d'énergie")
-        TrackingStatus.update { it.copy(eco = now, ecoReason = if (!now) null else if (ecoWifi) "wifi" else "battery") }
-        if (now) watchPhoneMotion(false) else if (!still) watchPhoneMotion(!eco)
+        Log.i(TAG, if (now) "économie d'énergie (${when { ecoSchedule -> "plage horaire"; ecoWifi -> "Wi-Fi d'une box"; else -> "batterie faible" }})" else "fin de l'économie d'énergie")
+        TrackingStatus.update {
+            it.copy(eco = now, ecoReason = when { !now -> null; ecoSchedule -> "schedule"; ecoWifi -> "wifi"; else -> "battery" })
+        }
+        if (now) watchPhoneMotion(false) else if (!still && !paused) watchPhoneMotion(!eco)
         if (started) registerLocation()
     }
 
@@ -374,6 +467,8 @@ class TrackingService : Service(), LocationListener {
      * et on resserre le suivi pendant 5 min pour mesurer la vitesse.
      */
     private fun movementDetected() {
+        // Pause programmée : un mouvement (se retourner dans son lit…) ne relance rien.
+        if (paused) return
         val now = SystemClock.elapsedRealtime()
         boostUntilElapsed = now + BOOST_DURATION_MS
         // Nouveau mouvement : 2 min de mesures rapprochées pour mesurer la vitesse.
@@ -585,7 +680,7 @@ class TrackingService : Service(), LocationListener {
         when (intent?.action) {
             ACTION_RELOAD -> scope.launch {
                 applyCadence(SettingsRepository(applicationContext).snapshot())
-                withContext(Dispatchers.Main) { registerLocation(); updateEco() }
+                withContext(Dispatchers.Main) { registerLocation(); applySchedule() }
             }
             ACTION_SOS -> triggerSos()
             ACTION_PING -> sendNow(alarm = null)
@@ -600,6 +695,7 @@ class TrackingService : Service(), LocationListener {
         intervalMs = cfg.intervalSeconds.coerceIn(15, 3600) * 1000L
         movingMs = cfg.movingSeconds.coerceIn(5, 300) * 1000L
         stillMs = cfg.stillSeconds.coerceIn(120, 3600) * 1000L
+        slots = fr.kinwaypoint.app.net.TrackingSchedule.parse(cfg.schedule)
         Log.i(TAG, "cadences : ${intervalMs / 1000} s / en mouvement ${movingMs / 1000} s / à l'arrêt ${stillMs / 1000} s")
     }
 
@@ -619,7 +715,8 @@ class TrackingService : Service(), LocationListener {
                 registerLocation()
                 registerNetwork()
                 startStepsIfAllowed()
-                watchPhoneMotion(!eco)
+                watchPhoneMotion(!eco && !paused)
+                startScheduleWatch()
             }
             flush()
         }
@@ -634,6 +731,8 @@ class TrackingService : Service(), LocationListener {
     private fun registerLocation() {
         try {
             runCatching { locationManager.removeUpdates(this) }
+            // Pause programmée (ex. la nuit) : aucune demande de position.
+            if (paused) return
 
             val enabled = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
                 .filter { runCatching { locationManager.isProviderEnabled(it) }.getOrDefault(false) }
@@ -680,6 +779,7 @@ class TrackingService : Service(), LocationListener {
     // --- Sélection : une seule position par intervalle -----------------------
 
     override fun onLocationChanged(location: Location) {
+        if (paused) return
         if (isBetter(location, best)) best = location
         // SOS avec une position absente ou ancienne : 2e SMS dès la première mesure fraîche.
         if (smsFollowUpAfter != 0L && location.time > smsFollowUpAfter) {
@@ -912,6 +1012,8 @@ class TrackingService : Service(), LocationListener {
      * alarm = "general" : « je suis bien arrivé·e ».
      */
     private fun sendNow(alarm: String?) {
+        // Actualisation demandée par un parent ou « bien là » : la pause est levée 2 min.
+        overridePause(2 * 60_000L)
         if (still) enterMoving()
         sendNextImmediately = true
         val known = best ?: lastKnownLocation()
@@ -925,6 +1027,8 @@ class TrackingService : Service(), LocationListener {
     // --- SOS ------------------------------------------------------------------
 
     private fun triggerSos() {
+        // Un SOS lève toute pause programmée pendant 2 h.
+        overridePause(2 * 3600_000L)
         val now = System.currentTimeMillis()
         TrackingStatus.update { it.copy(sosPending = true, sosDeliveredAt = null) }
 

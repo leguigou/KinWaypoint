@@ -133,6 +133,15 @@ object RemoteActions {
             TrackingService.reload(context.applicationContext)
         }
 
+        // Plages horaires (pause la nuit, économie à l'école…) réglées par un parent.
+        val schedule = attrs.optString("kwSchedule")
+        val cfgNow = repository.config.first()
+        if (cfgNow.schedule != schedule) {
+            repository.save(cfgNow.copy(schedule = schedule))
+            Log.i(TAG, "plages horaires reçues des parents")
+            TrackingService.reload(context.applicationContext)
+        }
+
         // Arrêt de la sonnerie demandé par un parent (plus récent que la demande de sonner).
         val ring = attrs.optLong("kwRing", 0L)
         val ringStop = attrs.optLong("kwRingStop", 0L)

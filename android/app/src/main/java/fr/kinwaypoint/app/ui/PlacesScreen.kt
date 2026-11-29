@@ -556,7 +556,7 @@ fun PlacesScreen(
 /** Choix d'une heure (cadran 24 h). */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-private fun TimePickDialog(minutes: Int, title: String, onDismiss: () -> Unit, onPick: (Int) -> Unit) {
+internal fun TimePickDialog(minutes: Int, title: String, onDismiss: () -> Unit, onPick: (Int) -> Unit) {
     val state = androidx.compose.material3.rememberTimePickerState(minutes / 60, minutes % 60, is24Hour = true)
     AlertDialog(
         onDismissRequest = onDismiss,
