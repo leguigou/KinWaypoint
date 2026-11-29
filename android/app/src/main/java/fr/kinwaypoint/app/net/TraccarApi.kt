@@ -681,6 +681,35 @@ class TraccarApi(baseUrl: String) {
     }
 
     /**
+     * Pas d'alerte d'arrivée / de départ pour SON PROPRE téléphone : les règles
+     * « entrée / sortie de lieu » de CE compte ne visent plus que les autres membres
+     * (always = false + un lien par appareil). Les autres parents, eux, gardent les leurs
+     * et continuent de savoir quand ce parent arrive. Liens vérifiés avant de passer
+     * always à faux (une règle ne doit jamais se retrouver sans appareil).
+     */
+    fun excludeSelfFromPlaceAlerts(token: String, ownDeviceId: Long, deviceIds: List<Long>) {
+        if (ownDeviceId == 0L) return
+        val targets = deviceIds.filter { it != ownDeviceId }
+        val rules = getArray(token, url("api/notifications"))
+        val linkedRules = targets.associateWith { linkedIds(token, "api/notifications", "deviceId", it) }
+        val ownLinked = linkedIds(token, "api/notifications", "deviceId", ownDeviceId)
+        for (i in 0 until rules.length()) {
+            val rule = rules.getJSONObject(i)
+            if (rule.optString("type") !in setOf("geofenceEnter", "geofenceExit")) continue
+            val id = rule.getLong("id")
+            val body = { d: Long -> JSONObject().put("deviceId", d).put("notificationId", id) }
+            val linked = targets.all { d -> linkedRules[d]?.contains(id) == true || permission(token, body(d), add = true) }
+            if (!linked) continue
+            if (ownLinked?.contains(id) != false) permission(token, body(ownDeviceId), add = false)
+            if (rule.optBoolean("always")) {
+                // PUT complet (Traccar refuse les mises à jour partielles).
+                rule.put("always", false)
+                putObject(token, url("api/notifications/$id"), rule.toString())
+            }
+        }
+    }
+
+    /**
      * Lieux à alertes : chaque appareil n'est rattaché qu'aux lieux qui le concernent.
      * Une lecture par appareil (lieux déjà liés), puis seulement les liens à ajouter ou
      * à retirer (avant : un envoi par lieu et par appareil, à chaque ouverture).

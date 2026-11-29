@@ -198,6 +198,10 @@ Un serveur **Traccar** collecte, stocke et déclenche les alertes.
   famille (QR code récent), sinon il ne peut pas lire qu'il est désactivé.
   Cet accès (valable un an) est renouvelé automatiquement par l'appli d'un
   parent administrateur ; s'il expire, le check-up de l'enfant le signale.
+- **Pas de notification pour ses propres arrivées et départs** : chaque parent
+  n'est prévenu que des autres membres (les autres parents, eux, sont toujours
+  prévenus de ses arrivées s'ils ont l'alerte). Ses propres passages ne sont
+  pas non plus listés dans la cloche.
 - **Téléphone de l'enfant sans notifications inutiles** : seulement la
   notification permanente du suivi (discrète : pas d'icône dans la barre
   d'état, rangée avec les silencieuses, ne revient pas si on la balaie), la mise à jour disponible, la sonnerie lancée par un parent et

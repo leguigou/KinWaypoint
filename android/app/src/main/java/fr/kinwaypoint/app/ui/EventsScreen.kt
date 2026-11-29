@@ -58,6 +58,8 @@ import java.util.Locale
 fun EventsScreen(
     api: TraccarApi,
     token: String,
+    /** Son propre téléphone : ses arrivées / départs ne sont pas listés (seulement ceux des autres). */
+    ownDeviceId: Long = 0L,
     members: List<Member>,
     photos: Map<Long, Bitmap>,
     places: List<Place>,
@@ -76,7 +78,7 @@ fun EventsScreen(
         }.onSuccess { list ->
             // Membre désactivé : ses notifications ne s'affichent pas, sauf un SOS (jamais masqué).
             val hiddenIds = members.filter { it.hidden }.map { it.id }.toSet()
-            events = list.filter { it.isSos || it.deviceId !in hiddenIds }
+            events = list.filter { (it.isSos || it.deviceId !in hiddenIds) && !it.isOwnPlaceEvent(ownDeviceId) }
             error = null
         }.onFailure { error = friendlyError(it, "Notifications indisponibles") }
         loading = false
@@ -145,6 +147,10 @@ fun EventsScreen(
     }
 }
 
+
+/** Arrivée / départ d'un lieu de SON PROPRE téléphone : pas affiché (on sait où on est). */
+internal fun FamilyEvent.isOwnPlaceEvent(ownDeviceId: Long): Boolean =
+    ownDeviceId != 0L && deviceId == ownDeviceId && (type == "geofenceEnter" || type == "geofenceExit")
 
 internal val FamilyEvent.isSos: Boolean
     get() = type == "alarm" && !alarm.equals("lowBattery", ignoreCase = true) && !alarm.equals("general", ignoreCase = true)

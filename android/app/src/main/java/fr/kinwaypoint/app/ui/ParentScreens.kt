@@ -420,7 +420,7 @@ fun ParentHomeScreen(
                     // Comme l'écran des notifications : rien d'un membre désactivé, sauf un SOS.
                     val hiddenIds = members.filter { it.hidden }.map { it.id }.toSet()
                     api.events(config.token, members.map { it.id }, from, refreshedAt + 60_000)
-                        .count { it.time > seenAt && (it.isSos || it.deviceId !in hiddenIds) }
+                        .count { it.time > seenAt && (it.isSos || it.deviceId !in hiddenIds) && !it.isOwnPlaceEvent(ownDeviceId) }
                 }
             }.onSuccess { unseenEvents = it }
         }.onFailure {
@@ -517,6 +517,9 @@ fun ParentHomeScreen(
     // Économe : elle ne repart que si la famille ou les lieux ont changé, ou au plus toutes
     // les 6 h (rattrape un changement fait ailleurs), et n'envoie que ce qui manque.
     val syncSignature = listOf(
+        // Numéro de version de la synchro : à augmenter quand elle fait une chose nouvelle,
+        // pour qu'elle reparte tout de suite après la mise à jour (sans attendre 6 h).
+        "synchro-2",
         config.token.hashCode(),
         members.map { "${it.id}:${it.isParent}:${it.ghost}:${it.hidden}" },
         places.map { "${it.id}:${it.alerts}:${it.childIds}" },
@@ -551,6 +554,8 @@ fun ParentHomeScreen(
             runCatching { api.syncPlaceLinks(config.token, places, members.filter { !it.ghost }.map { it.id }) }
             // Les lieux apparaissent aussi sur la carte des enfants.
             runCatching { api.sharePlacesWithChildren(config.token, places.map { it.id }) }
+            // Pas de notification pour ses propres arrivées / départs (les autres membres, oui).
+            runCatching { api.excludeSelfFromPlaceAlerts(config.token, ownDeviceId, members.filter { !it.hidden }.map { it.id }) }
             syncPrefs.edit().putInt("signature", syncSignature).putLong("at", System.currentTimeMillis()).apply()
         }
     }
@@ -619,6 +624,7 @@ fun ParentHomeScreen(
         EventsScreen(
             api = api,
             token = config.token,
+            ownDeviceId = ownDeviceId,
             members = members,
             photos = photos,
             places = places,

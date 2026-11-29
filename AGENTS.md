@@ -342,7 +342,14 @@ demande pas de mise à jour. En cas de doute, mettre à jour.
     chaque PUT complet pour ne pas s'écraser entre réglages), `syncPlaceLinks`.
     Si une lecture échoue (compte non administrateur…), on envoie tout comme
     avant : un lien déjà présent est sans effet. Ne jamais remettre un envoi
-    systématique par appareil × lieu × parent à chaque ouverture.
+    systématique par appareil × lieu × parent à chaque ouverture. La
+    signature commence par un numéro de version (`"synchro-2"`) : l'augmenter
+    quand la synchro fait une chose nouvelle, pour qu'elle reparte aussitôt.
+    **Ses propres arrivées / départs** : `excludeSelfFromPlaceAlerts` passe les
+    règles `geofenceEnter` / `geofenceExit` DE CE COMPTE (même créées à la main
+    sur le serveur) en `always = false`, liées à tous les autres membres sauf
+    son propre téléphone ; les autres parents gardent les leurs. La cloche
+    masque aussi ses propres arrivées / départs (`isOwnPlaceEvent`).
 
 28. **Notifications sur le téléphone d'un enfant : le strict minimum.**
     Autorisées : la notification permanente du suivi (obligatoire, canal
