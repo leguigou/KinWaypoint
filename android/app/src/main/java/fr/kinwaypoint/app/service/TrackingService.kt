@@ -222,6 +222,8 @@ class TrackingService : Service(), LocationListener {
     private var lastQueuedFixTime = 0L
     private var sendNextImmediately = false
     @Volatile private var sosWaitingForFix = false
+    /** « Bien là » demandé sans aucune position connue : il part avec la première mesure. */
+    @Volatile private var checkInWaitingForFix = false
     /** SOS envoyé sans position fraîche : heure après laquelle une mesure déclenche le 2e SMS (0 = aucun). */
     @Volatile private var smsFollowUpAfter = 0L
 
@@ -245,7 +247,7 @@ class TrackingService : Service(), LocationListener {
                 motionSensor?.let { sensor -> runCatching { sensorManager?.requestTriggerSensor(this, sensor) } }
                 return
             }
-            Log.i(TAG, "mouvement détecté par le capteur")
+            note("mouvement détecté par le capteur")
             if (still) enterMoving()
         }
     }
@@ -430,7 +432,7 @@ class TrackingService : Service(), LocationListener {
                         if (still && parkedAt == null && !paused) {
                             parkedAt = place
                             lastParkCheckElapsed = SystemClock.elapsedRealtime()
-                            Log.i(TAG, "veille dans un lieu connu jusqu'à la sortie")
+                            note("veille à « ${place.name} » jusqu'à la sortie")
                             TrackingStatus.update { it.copy(parkedAt = place.name) }
                             registerLocation()
                         }
@@ -447,7 +449,7 @@ class TrackingService : Service(), LocationListener {
         if (parkedAt == null) return
         parkedAt = null
         runCatching { com.google.android.gms.location.LocationServices.getGeofencingClient(this).removeGeofences(PlayLocation.exitIntent(this)) }
-        Log.i(TAG, "fin de la veille dans le lieu ($reason)")
+        note("fin de la veille dans le lieu ($reason)")
         TrackingStatus.update { it.copy(parkedAt = null) }
         enterMoving()
         registerLocation()
@@ -494,7 +496,7 @@ class TrackingService : Service(), LocationListener {
                     mainHandler.post {
                         activityActive = true
                         watchPhoneMotion(false)
-                        Log.i(TAG, "activité reconnue par Android : accéléromètre coupé")
+                        note("activité reconnue par Android : accéléromètre coupé")
                     }
                 }
                 .addOnFailureListener { Log.w(TAG, "reconnaissance d'activité indisponible", it) }
@@ -522,7 +524,7 @@ class TrackingService : Service(), LocationListener {
             }
             com.google.android.gms.location.DetectedActivity.STILL -> {
                 if (enter && !inVehicle && !still && !paused) {
-                    Log.i(TAG, "immobile d'après Android")
+                    note("immobile d'après Android")
                     enterStill()
                 }
             }
@@ -565,7 +567,7 @@ class TrackingService : Service(), LocationListener {
         }
         if (now != pausedApplied) {
             pausedApplied = now
-            Log.i(TAG, if (now) "pause programmée : suivi en veille" else "fin de la pause programmée")
+            note(if (now) "pause programmée : suivi en veille" else "fin de la pause programmée")
             if (now) watchPhoneMotion(false) else if (!still && !eco) watchPhoneMotion(true)
             if (started) registerLocation()
         }
@@ -630,7 +632,7 @@ class TrackingService : Service(), LocationListener {
         val now = eco
         if (now == ecoApplied) return
         ecoApplied = now
-        Log.i(TAG, if (now) "économie d'énergie (${when { ecoSchedule -> "plage horaire"; ecoWifi -> "Wi-Fi d'une box"; else -> "batterie faible" }})" else "fin de l'économie d'énergie")
+        note(if (now) "économie d'énergie (${when { ecoSchedule -> "plage horaire"; ecoWifi -> "Wi-Fi d'une box"; else -> "batterie faible" }})" else "fin de l'économie d'énergie")
         TrackingStatus.update {
             it.copy(eco = now, ecoReason = when { !now -> null; ecoSchedule -> "schedule"; ecoWifi -> "wifi"; else -> "battery" })
         }
@@ -665,7 +667,7 @@ class TrackingService : Service(), LocationListener {
         val next = isVehicle || (inVehicle && now - lastVehicleElapsed < VEHICLE_GRACE_MS)
         if (next != inVehicle) {
             inVehicle = next
-            Log.i(TAG, if (next) "en voiture : suivi serré" else "plus en voiture")
+            note(if (next) "en voiture : suivi serré" else "plus en voiture")
             registerLocation()
             updateEco()
         }
@@ -688,7 +690,7 @@ class TrackingService : Service(), LocationListener {
         if (still) enterMoving()
         if (!boosting && intervalMs > movingMs) {
             boosting = true
-            Log.i(TAG, "mouvement : suivi rapproché (15 s) pendant 5 min")
+            note("mouvement : suivi rapproché (15 s) pendant 5 min")
             TrackingStatus.update { it.copy(boosting = true) }
             registerLocation()
         }
@@ -705,7 +707,7 @@ class TrackingService : Service(), LocationListener {
     private fun checkBoostExpired() {
         if (boosting && SystemClock.elapsedRealtime() > boostUntilElapsed) {
             boosting = false
-            Log.i(TAG, "fin du suivi rapproché")
+            note("fin du suivi rapproché")
             TrackingStatus.update { it.copy(boosting = false) }
             registerLocation()
         }
@@ -720,7 +722,7 @@ class TrackingService : Service(), LocationListener {
             ContextCompat.checkSelfPermission(this, Manifest.permission.ACTIVITY_RECOGNITION) == PackageManager.PERMISSION_GRANTED
         if (!allowed) return
         stepsStarted = stepCounter.start()
-        if (!stepsStarted) Log.i(TAG, "pas de podomètre sur ce téléphone")
+        if (!stepsStarted) note("pas de podomètre sur ce téléphone")
         // Pas du jour connus tout de suite (écran enfant), sans attendre le prochain pas.
         stepCounter.stepsToday?.let { today -> TrackingStatus.update { it.copy(steps = today) } }
     }
@@ -736,7 +738,7 @@ class TrackingService : Service(), LocationListener {
         if (ecoWifi || parkedAt != null) return
         // « À l'arrêt » et la personne se remet à marcher : on repart tout de suite.
         if (still && stepsAtStill >= 0 && total - stepsAtStill >= STEPS_TO_WAKE) {
-            Log.i(TAG, "pas détectés : fin du mode à l'arrêt")
+            note("pas détectés : fin du mode à l'arrêt")
             enterMoving()
         }
         // Plus de 40 pas / min : la personne marche.
@@ -826,8 +828,18 @@ class TrackingService : Service(), LocationListener {
             if (power != null && !power.isIgnoringBatteryOptimizations(packageName)) add("bat")
             if (!androidx.core.app.NotificationManagerCompat.from(this@TrackingService).areNotificationsEnabled()) add("notif")
             if (!androidx.core.location.LocationManagerCompat.isLocationEnabled(locationManager)) add("loc")
+            // « Activité physique » : podomètre, marche / voiture reconnues (moins de GPS pour rien).
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                ContextCompat.checkSelfPermission(this@TrackingService, Manifest.permission.ACTIVITY_RECOGNITION) != PackageManager.PERMISSION_GRANTED
+            ) add("act")
         }
         return fr.kinwaypoint.app.net.PhoneHealth(fr.kinwaypoint.app.BuildConfig.VERSION_NAME, fr.kinwaypoint.app.BuildConfig.VERSION_CODE, problems)
+    }
+
+    /** Message du suivi : journal Android + journal du téléphone (lisible derrière le PIN). */
+    private fun note(message: String) {
+        Log.i(TAG, message)
+        DiagLog.add(this, message)
     }
 
     private fun lastUnlockAt(): Long? =
@@ -838,7 +850,7 @@ class TrackingService : Service(), LocationListener {
             val plugged = intent.action == Intent.ACTION_POWER_CONNECTED
             if (plugged != pluggedIn) {
                 pluggedIn = plugged
-                Log.i(TAG, if (plugged) "branché : suivi plus serré" else "débranché : cadence normale")
+                note(if (plugged) "branché : suivi plus serré" else "débranché : cadence normale")
                 if (started) registerLocation()
                 updateEco()
             }
@@ -914,7 +926,7 @@ class TrackingService : Service(), LocationListener {
         if (intent?.action == ACTION_SOS) {
             Sleep.wakeForSos(this)
         } else if (Sleep.isAsleep(this)) {
-            Log.i(TAG, "téléphone en sommeil (membre désactivé) : suivi non démarré")
+            note("téléphone en sommeil (membre désactivé) : suivi non démarré")
             androidx.core.app.ServiceCompat.stopForeground(this, androidx.core.app.ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
@@ -953,7 +965,7 @@ class TrackingService : Service(), LocationListener {
         movingMs = cfg.movingSeconds.coerceIn(5, 300) * 1000L
         stillMs = cfg.stillSeconds.coerceIn(120, 3600) * 1000L
         slots = fr.kinwaypoint.app.net.TrackingSchedule.parse(cfg.schedule)
-        Log.i(TAG, "cadences : ${intervalMs / 1000} s / en mouvement ${movingMs / 1000} s / à l'arrêt ${stillMs / 1000} s")
+        note("cadences : ${intervalMs / 1000} s / en mouvement ${movingMs / 1000} s / à l'arrêt ${stillMs / 1000} s")
     }
 
     private fun startTracking() {
@@ -1086,6 +1098,12 @@ class TrackingService : Service(), LocationListener {
             enqueue(candidate, alarm = "SOS")
             return
         }
+        if (checkInWaitingForFix) {
+            checkInWaitingForFix = false
+            sendNextImmediately = false
+            enqueue(candidate, alarm = "general", sosNow = System.currentTimeMillis())
+            return
+        }
 
         val now = SystemClock.elapsedRealtime()
         val interval = currentIntervalMs
@@ -1129,7 +1147,7 @@ class TrackingService : Service(), LocationListener {
         if (reference == null) return location
         val compatible = location.distanceTo(reference) <= location.accuracy + reference.accuracy
         if (!compatible) return location
-        Log.i(TAG, "position grossière (±${location.accuracy.toInt()} m) compatible avec la dernière précise : coordonnées conservées")
+        note("position grossière (±${location.accuracy.toInt()} m) compatible avec la dernière précise : coordonnées conservées")
         return Location(reference).apply {
             time = location.time
             elapsedRealtimeNanos = location.elapsedRealtimeNanos
@@ -1151,7 +1169,7 @@ class TrackingService : Service(), LocationListener {
 
         if (still) {
             if (ref != null && location.distanceTo(ref) > moveRadius(location.accuracy)) {
-                Log.i(TAG, "déplacement détecté par le réseau")
+                note("déplacement détecté par le réseau")
                 enterMoving()
             }
             return
@@ -1162,7 +1180,7 @@ class TrackingService : Service(), LocationListener {
         if (accelWatching && now - accelSinceElapsed >= CALM_STILL_MS) {
             val lastSign = maxOf(lastShakeElapsed, lastStepElapsed)
             if (now - lastSign >= CALM_STILL_MS) {
-                Log.i(TAG, "aucun pas et téléphone immobile depuis 3 min")
+                note("aucun pas et téléphone immobile depuis 3 min")
                 enterStill()
                 return
             }
@@ -1182,7 +1200,7 @@ class TrackingService : Service(), LocationListener {
         snapTo = lastQueuedLocation ?: best
         stepsAtStill = lastStepTotal
         watchPhoneMotion(false)
-        Log.i(TAG, "immobile : passage en mode économie")
+        note("immobile : passage en mode économie")
         TrackingStatus.update { it.copy(still = true) }
         registerLocation()
         motionSensor?.let { sensor ->
@@ -1203,7 +1221,7 @@ class TrackingService : Service(), LocationListener {
         watchPhoneMotion(!eco)
         TrackingStatus.update { it.copy(still = false) }
         if (wasStill) {
-            Log.i(TAG, "en mouvement : retour au GPS")
+            note("en mouvement : retour au GPS")
             sendNextImmediately = true
             registerLocation()
         }
@@ -1288,10 +1306,18 @@ class TrackingService : Service(), LocationListener {
         unpark("position demandée")
         if (still) enterMoving()
         sendNextImmediately = true
+        if (alarm == "general") {
+            // « Bien là » : gardé dans la file (jamais jeté) et marqué « en attente » à l'écran
+            // tant que le serveur ne l'a pas reçu (pas de réseau, pas encore de position…).
+            note("« bien là » demandé")
+            TrackingStatus.update { it.copy(checkInPending = true, checkInDeliveredAt = null) }
+        }
         val known = best ?: lastKnownLocation()
         if (known != null) {
             enqueue(known, alarm = alarm, sosNow = System.currentTimeMillis())
         } else {
+            // Aucune position connue : le « bien là » partira avec la première mesure.
+            if (alarm == "general") checkInWaitingForFix = true
             flush()
         }
     }
@@ -1304,6 +1330,9 @@ class TrackingService : Service(), LocationListener {
         unpark("SOS")
         val now = System.currentTimeMillis()
         TrackingStatus.update { it.copy(sosPending = true, sosDeliveredAt = null) }
+        SosAck.markSos(this, now)
+        note("SOS déclenché")
+        startSosEscalation(now)
 
         // Un SOS rallume le GPS pour obtenir au plus vite une position fraîche.
         enterMoving()
@@ -1322,6 +1351,31 @@ class TrackingService : Service(), LocationListener {
             sosWaitingForFix = true
         }
         notify("Alerte SOS en cours d'envoi…")
+    }
+
+    /**
+     * Relance du SOS si aucun parent ne l'a vu : 5 puis 10 min après, nouveau SMS
+     * (« RAPPEL ») et nouvelle alerte SOS au serveur (nouvelle notification chez les
+     * parents). S'arrête dès qu'un parent l'a vu (kwSosAck relu juste avant).
+     */
+    private var sosEscalation: Job? = null
+
+    private fun startSosEscalation(sosAt: Long) {
+        sosEscalation?.cancel()
+        sosEscalation = scope.launch {
+            for (round in 1..2) {
+                delay(5 * 60_000L)
+                runCatching { RemoteActions.check(applicationContext, force = true) }
+                if (SosAck.forLastSos(applicationContext) != null) return@launch
+                withContext(Dispatchers.Main) {
+                    note("SOS sans réponse depuis ${round * 5} min : relance")
+                    val known = best ?: lastKnownLocation()
+                    val battery = runCatching { readBattery().first }.getOrNull()
+                    scope.launch { SosSms.send(applicationContext, known, battery, reminder = true) }
+                    if (known != null) enqueue(known, alarm = "SOS", sosNow = System.currentTimeMillis())
+                }
+            }
+        }
     }
 
     // --- Envoi ----------------------------------------------------------------
@@ -1402,20 +1456,21 @@ class TrackingService : Service(), LocationListener {
         val lines = body.lines().map { it.trim() }
         // « ringStop » après « ring » dans la même réponse : l'arrêt l'emporte.
         if (lines.any { it.equals("ringStop", ignoreCase = true) }) {
-            Log.i(TAG, "commande reçue : arrêter la sonnerie")
+            note("commande reçue : arrêter la sonnerie")
             RingAlarm.stop(applicationContext)
         } else if (lines.any { it.equals("ring", ignoreCase = true) }) {
-            Log.i(TAG, "commande reçue : faire sonner")
+            note("commande reçue : faire sonner")
             RingAlarm.start(applicationContext)
         }
         // Écoute en direct demandée par un parent (toujours visible sur ce téléphone).
         body.lines().firstNotNullOfOrNull { fr.kinwaypoint.app.net.AudioRelay.parse(it) }?.let { request ->
-            Log.i(TAG, "commande reçue : écoute en direct")
+            note("commande reçue : écoute en direct")
             ListenService.request(applicationContext, request.room, request.secret)
         }
     }
 
     private fun onSendSuccess(fix: LocationFix) {
+        if (TrackingStatus.state.value.lastOk == false) note("envoi rétabli")
         // Secours si le réveil Firebase n'est pas arrivé : demandes relues (au plus une fois par minute).
         scope.launch { runCatching { RemoteActions.check(applicationContext) } }
         val now = System.currentTimeMillis()
@@ -1427,11 +1482,15 @@ class TrackingService : Service(), LocationListener {
                 lastError = null,
                 queued = queue.size(),
                 sosPending = pending,
-                sosDeliveredAt = if (fix.alarm != null) now else it.sosDeliveredAt,
+                // Seul un SOS compte ici (avant : « bien là » ou batterie faible affichaient « SOS reçu »).
+                sosDeliveredAt = if (fix.alarm.equals("SOS", ignoreCase = true)) now else it.sosDeliveredAt,
+                checkInPending = if (fix.alarm == "general") checkInWaitingForFix || queue.hasPending("general") else it.checkInPending,
+                checkInDeliveredAt = if (fix.alarm == "general") now else it.checkInDeliveredAt,
             )
         }
+        if (fix.alarm == "general") note("« bien là » reçu par le serveur")
         // Texte stable (sans pourcentage) : la notification n'est plus redessinée à chaque envoi.
-        notify(if (fix.alarm != null) "Alerte SOS reçue par le serveur" else "Position partagée avec ta famille")
+        notify(if (fix.alarm.equals("SOS", ignoreCase = true)) "Alerte SOS reçue par le serveur" else "Position partagée avec ta famille")
     }
 
     private fun onSendFailure(error: Throwable?) {
@@ -1440,6 +1499,7 @@ class TrackingService : Service(), LocationListener {
         val waiting = queue.size()
         // À l'écran (y compris côté enfant) : message simple, sans adresse du serveur.
         val shown = fr.kinwaypoint.app.ui.friendlyError(error, "Envoi impossible pour le moment")
+        if (TrackingStatus.state.value.lastOk != false) DiagLog.add(this, "envoi en échec : $shown")
         TrackingStatus.update { it.copy(lastOk = false, lastError = shown, queued = waiting) }
         notify("Hors ligne — envoi dès le retour du réseau")
         scheduleRetry()

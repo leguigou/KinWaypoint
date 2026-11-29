@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material.icons.filled.Bedtime
@@ -244,6 +245,7 @@ fun ParentSettingsScreen(
                         "security" -> "Sécurité"
                         "account" -> "Compte"
                         "about" -> "À propos"
+                        "journal" -> "Journal du téléphone"
                         else -> "Paramètres"
                     },
                     style = MaterialTheme.typography.headlineSmall,
@@ -327,6 +329,7 @@ fun ParentSettingsScreen(
                         (if (biometricEnabled) "Empreinte" else "Code PIN") + " · " +
                             when (relockMinutes) { 0 -> "jamais reverrouillé"; 60 -> "verrouillage 1 h"; else -> "verrouillage $relockMinutes min" }) { category = "security" }
                     CategoryRow(Icons.Default.AccountCircle, MaterialTheme.colorScheme.primary, "Compte", config.email.ifBlank { "Connecté" }) { category = "account" }
+                    CategoryRow(Icons.AutoMirrored.Filled.ReceiptLong, Muted, "Journal du téléphone", "Ce que fait le suivi de ce téléphone") { category = "journal" }
                     CategoryRow(Icons.Default.Info, Muted, "À propos", "Version ${fr.kinwaypoint.app.BuildConfig.VERSION_NAME}") { category = "about" }
                 }
             }
@@ -782,6 +785,8 @@ fun ParentSettingsScreen(
             }
 
             // --- À propos ---------------------------------------------------------------
+            if (category == "journal") JournalContent()
+
             if (category == "about") {
                 var updateCheck by remember { mutableStateOf(0) }
                 SectionCard {

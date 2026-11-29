@@ -38,6 +38,10 @@ data class TrackingStatusState(
     val pauseUntil: Long? = null,
     /** En veille dans ce lieu connu (Android surveille la sortie), ou null. */
     val parkedAt: String? = null,
+    /** « Bien là » pas encore reçu par le serveur (réseau, position…). */
+    val checkInPending: Boolean = false,
+    /** Heure de réception du dernier « bien là » par le serveur. */
+    val checkInDeliveredAt: Long? = null,
 )
 
 /** État partagé entre le service de suivi et l'interface (volontairement simple). */

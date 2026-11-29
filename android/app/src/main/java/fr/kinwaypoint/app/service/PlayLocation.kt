@@ -116,6 +116,7 @@ class PlaceExitReceiver : BroadcastReceiver() {
         if (event.hasError()) return
         if (event.geofenceTransition == Geofence.GEOFENCE_TRANSITION_EXIT) {
             PlayLocation.log("sortie du lieu connu (géorepérage)")
+            DiagLog.add(context, "Android signale la sortie du lieu")
             TrackingService.leftPlace(context)
         }
     }

@@ -419,6 +419,30 @@ demande pas de mise à jour. En cas de doute, mettre à jour.
     sur de vrais téléphones (délais de sortie de zone variables : souvent
     1 à 3 min, parfois plus).
 
+34. **Journal du téléphone** (`service/DiagLog.kt`, `ui/JournalScreen.kt`) :
+    300 derniers événements du suivi, fichier privé, JAMAIS envoyé, lisible
+    derrière le PIN (réglages enfant et parent). `TrackingService.note()` et
+    `RemoteActions.note()` écrivent à la fois dans le journal Android et ici.
+    Jamais de coordonnées, d'identifiant ni de jeton dans une note.
+35. **SOS vu / relance** (`service/SosAck.kt`) : « Voir » ou « J'ai vu » sur un
+    SOS côté parent → `ackSos` pose `kwSosAck` ({at, by}) sur l'appareil de
+    l'enfant + réveil ; l'enfant l'affiche (« Papa a vu ton alerte »). Sans
+    accusé 5 puis 10 min après le SOS (`startSosEscalation`) : SMS « RAPPEL »
+    et nouvelle alerte SOS au serveur. Seul un SOS met à jour
+    `sosDeliveredAt` (pas « bien là » ni la batterie faible).
+36. **« Bien là » en attente** : `checkInPending` / `checkInDeliveredAt`
+    (TrackingStatus), sans position connue il part avec la première mesure
+    (`checkInWaitingForFix`) ; affiché sous le bouton côté enfant.
+37. **Cartes hors ligne** (`ui/OfflineMaps.kt`) : région MapLibre par lieu
+    (~3 km, zooms 12 à 16, style OpenFreeMap `STYLE_URL`), métadonnées
+    `{"kw":1,"key":"id:lat:lon"}`, supprimée si le lieu disparaît ou bouge.
+    Appel sur le fil principal (accueil parent quand les lieux changent ;
+    accueil enfant avec les lieux gardés par `PlayLocation`). Pas d'IGN hors
+    ligne. Ne jamais télécharger en masse depuis tile.openstreetmap.org
+    (interdit par sa politique d'usage).
+    Le bandeau « téléphone mal réglé » signale aussi `act` (« Activité
+    physique » refusée).
+
 ## Git
 
 - Travailler sur la branche indiquée par la session ; ne jamais réécrire

@@ -398,6 +398,12 @@ fun ParentHomeScreen(
 
     val homeCache = remember(config.token) { HomeCache(trackingContext, config.token) }
 
+    /** Prévient le téléphone de l'enfant qu'un parent a vu son SOS (il arrête de relancer). */
+    fun ackSos(deviceId: Long) {
+        val me = members.firstOrNull { it.id == ownDeviceId }?.name?.takeIf { it.isNotBlank() } ?: "Un parent"
+        scope.launch(Dispatchers.IO) { runCatching { api.ackSos(config.token, deviceId, me) } }
+    }
+
     suspend fun refresh() {
         val result = withContext(Dispatchers.IO) {
             runCatching {
@@ -488,6 +494,11 @@ fun ParentHomeScreen(
             refreshedAt = cached.third
             loading = false
         }
+    }
+
+    // Cartes hors ligne autour des lieux de la famille (téléchargées une fois, puis gardées).
+    LaunchedEffect(places.map { Triple(it.id, it.latitude, it.longitude) }) {
+        if (places.isNotEmpty()) OfflineMaps.sync(trackingContext, places.map { OfflineMaps.Spot(it.id, it.latitude, it.longitude) })
     }
 
     // Notification reçue pendant que l'appli est ouverte : actualisation immédiate.
@@ -712,6 +723,7 @@ fun ParentHomeScreen(
                 alarms.filter { it.deviceId == deviceId }.maxOfOrNull { it.id }?.let { id ->
                     scope.launch { repository.acknowledgeAlarm(id) }
                 }
+                ackSos(deviceId)
             },
             traces = todayTraces,
             ownDeviceId = ownDeviceId,
@@ -820,7 +832,8 @@ fun ParentHomeScreen(
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 member?.position?.let { p ->
                                     Button(
-                                        onClick = { openMap(member.id) },
+                                        // Ouvrir l'alerte = l'avoir vue : l'enfant en est prévenu.
+                                        onClick = { ackSos(member.id); openMap(member.id) },
                                         shape = CircleShape,
                                         modifier = Modifier.weight(1f).height(48.dp),
                                         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
@@ -832,7 +845,7 @@ fun ParentHomeScreen(
                                     }
                                 }
                                 OutlinedButton(
-                                    onClick = { scope.launch { repository.acknowledgeAlarm(alarm.id) } },
+                                    onClick = { scope.launch { repository.acknowledgeAlarm(alarm.id) }; ackSos(alarm.deviceId) },
                                     shape = CircleShape,
                                     modifier = Modifier.weight(1f).height(48.dp),
                                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
@@ -1555,6 +1568,7 @@ internal fun healthLabel(code: String): String = when (code) {
     "bat" -> "Optimisation de la batterie encore active"
     "notif" -> "Notifications de l'appli coupées"
     "loc" -> "Localisation du téléphone éteinte"
+    "act" -> "Autorisation « Activité physique » refusée"
     else -> code
 }
 

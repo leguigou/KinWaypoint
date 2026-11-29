@@ -198,6 +198,16 @@ Un serveur **Traccar** collecte, stocke et déclenche les alertes.
   famille (QR code récent), sinon il ne peut pas lire qu'il est désactivé.
   Cet accès (valable un an) est renouvelé automatiquement par l'appli d'un
   parent administrateur ; s'il expire, le check-up de l'enfant le signale.
+- **Journal du téléphone** (réglages, derrière le code PIN) : veille dans un
+  lieu, sortie, voiture, pause, envois en échec… jour par jour, gardé sur le
+  téléphone seulement, pour vérifier que tout se déclenche au bon moment.
+- **« Un parent a vu ton alerte »** : quand un parent ouvre ou acquitte un SOS,
+  le téléphone de l'enfant l'affiche. Sans réponse 5 puis 10 min après, le SOS
+  est relancé tout seul (SMS « RAPPEL » + nouvelle alerte).
+- **« Je suis bien là » sans réseau** : le message attend et part dès que
+  possible ; l'enfant voit « en attente » puis « reçu à 14:32 ».
+- **Cartes sans Internet** autour des lieux de la famille (environ 3 km
+  autour de chaque lieu), téléchargées une fois et gardées.
 - **Localisation plus économe (services de Google)** : position « fusionnée »
   (Wi-Fi, antennes, GPS seulement si besoin) ; **veille dans un lieu connu**
   (maison, école…) : plus aucune mesure tant qu'on y reste, Android prévient à

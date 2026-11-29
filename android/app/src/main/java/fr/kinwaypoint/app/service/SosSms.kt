@@ -51,14 +51,16 @@ object SosSms {
      * Envoie le SMS de SOS à tous les parents. location = dernière position
      * connue (null : pas encore de position, un 2e SMS suivra avec followUp).
      */
-    fun send(context: Context, location: Location?, battery: Int?, followUp: Boolean = false) {
+    fun send(context: Context, location: Location?, battery: Int?, followUp: Boolean = false, reminder: Boolean = false) {
         val numbers = phones(context)
         if (numbers.isEmpty() || !hasTelephony(context) || !permitted(context)) {
             Log.w(TAG, "SMS de SOS non envoyé : ${if (numbers.isEmpty()) "aucun numéro de parent" else "SMS impossible ou non autorisé"}")
             return
         }
         val name = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("name", null) ?: "ton enfant"
-        val text = message(name, location, battery, followUp, System.currentTimeMillis())
+        // Relance : aucun parent n'a encore vu l'alerte dans l'appli.
+        val text = (if (reminder) "RAPPEL - personne n'a encore vu l'alerte. " else "") +
+            message(name, location, battery, followUp, System.currentTimeMillis())
         val sms = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) context.getSystemService(SmsManager::class.java)
             else @Suppress("DEPRECATION") SmsManager.getDefault()

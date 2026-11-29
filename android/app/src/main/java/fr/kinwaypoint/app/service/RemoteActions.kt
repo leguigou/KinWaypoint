@@ -23,6 +23,12 @@ import kotlinx.coroutines.sync.withLock
  * jeton lecteur des enfants (téléphone enfant configuré avec l'accès famille).
  */
 object RemoteActions {
+    /** Réglage reçu d'un parent : journal Android + journal du téléphone. */
+    private fun note(context: Context, message: String) {
+        Log.i(TAG, message)
+        DiagLog.add(context, message)
+    }
+
     private const val TAG = "KinWaypoint"
     private const val MAX_AGE_MS = 3 * 60_000L
     @Volatile private var lastCheck = 0L
@@ -85,7 +91,7 @@ object RemoteActions {
             val cfg = repository.config.first()
             if (cfg.viewerToken != freshViewer) {
                 repository.save(cfg.copy(viewerToken = freshViewer))
-                Log.i(TAG, "accès famille renouvelé par un parent")
+                note(context, "accès famille renouvelé par un parent")
             }
         }
 
@@ -99,10 +105,10 @@ object RemoteActions {
         if (shouldSleep != Sleep.isAsleep(app)) {
             Sleep.set(app, shouldSleep)
             if (shouldSleep) {
-                Log.i(TAG, "membre désactivé par un parent : mise en sommeil")
+                note(context, "membre désactivé par un parent : mise en sommeil")
                 TrackingService.stop(app)
             } else {
-                Log.i(TAG, "membre réactivé par un parent : reprise du suivi")
+                note(context, "membre réactivé par un parent : reprise du suivi")
                 val cfg = repository.config.first()
                 if (cfg.enabled && cfg.isValid) runCatching { TrackingService.start(app) }
                     .onFailure { Log.w(TAG, "reprise du suivi refusée par Android", it) }
@@ -119,7 +125,7 @@ object RemoteActions {
             val current = repository.config.first()
             if (current.intervalSeconds != normal || current.movingSeconds != moving || current.stillSeconds != still) {
                 repository.save(current.copy(intervalSeconds = normal, movingSeconds = moving, stillSeconds = still))
-                Log.i(TAG, "cadences reçues des parents : $normal s / $moving s / $still s")
+                note(context, "cadences reçues des parents : $normal s / $moving s / $still s")
                 TrackingService.reload(context.applicationContext)
             }
         }
@@ -129,7 +135,7 @@ object RemoteActions {
         val currentCfg = repository.config.first()
         if (currentCfg.saverBelow != saverBelow) {
             repository.save(currentCfg.copy(saverBelow = saverBelow))
-            Log.i(TAG, "économie d'énergie reçue des parents : sous $saverBelow %")
+            note(context, "économie d'énergie reçue des parents : sous $saverBelow %")
             TrackingService.reload(context.applicationContext)
         }
 
@@ -138,7 +144,7 @@ object RemoteActions {
         val cfgNow = repository.config.first()
         if (cfgNow.schedule != schedule) {
             repository.save(cfgNow.copy(schedule = schedule))
-            Log.i(TAG, "plages horaires reçues des parents")
+            note(context, "plages horaires reçues des parents")
             TrackingService.reload(context.applicationContext)
         }
 
@@ -150,12 +156,15 @@ object RemoteActions {
             }
         }
 
+        // « Un parent a vu ton alerte » (accusé de SOS posé par l'appli d'un parent).
+        attrs.optString("kwSosAck").takeIf { it.isNotBlank() }?.let { SosAck.receive(app, it) }
+
         // Arrêt de la sonnerie demandé par un parent (plus récent que la demande de sonner).
         val ring = attrs.optLong("kwRing", 0L)
         val ringStop = attrs.optLong("kwRingStop", 0L)
         if (ringStop > prefs.getLong("ringStop", 0L) && now - ringStop in -60_000L..MAX_AGE_MS) {
             prefs.edit().putLong("ringStop", ringStop).apply()
-            Log.i(TAG, "demande à distance : arrêter la sonnerie")
+            note(context, "demande à distance : arrêter la sonnerie")
             RingAlarm.stop(context.applicationContext)
         }
 
@@ -164,7 +173,7 @@ object RemoteActions {
             now - ring in -60_000L..MAX_AGE_MS
         ) {
             prefs.edit().putLong("ring", ring).apply()
-            Log.i(TAG, "demande à distance : faire sonner")
+            note(context, "demande à distance : faire sonner")
             RingAlarm.start(context.applicationContext)
         }
 
@@ -172,7 +181,7 @@ object RemoteActions {
         AudioRelay.parse(attrs.optString("kwListen"))?.let { request ->
             if (prefs.getString("listenRoom", null) != request.room) {
                 prefs.edit().putString("listenRoom", request.room).apply()
-                Log.i(TAG, "demande à distance : écoute en direct")
+                note(context, "demande à distance : écoute en direct")
                 ListenService.request(context.applicationContext, request.room, request.secret)
             }
         }

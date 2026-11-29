@@ -975,6 +975,17 @@ class TraccarApi(baseUrl: String) {
         }
     }
 
+    /**
+     * « Un parent a vu ton alerte » : accusé posé sur l'appareil de l'enfant (lu par son
+     * téléphone, qui arrête aussi de relancer le SOS), puis réveil pour qu'il le lise vite.
+     */
+    fun ackSos(token: String, deviceId: Long, by: String) {
+        updateAttributes(token, deviceId) { attrs ->
+            attrs.put("kwSosAck", JSONObject().put("at", System.currentTimeMillis()).put("by", by).toString())
+        }
+        runCatching { locateNow(token, deviceId) }
+    }
+
     /** Fin d'écoute : la demande (salle + secret du micro) est effacée de l'appareil. */
     fun clearListen(token: String, deviceId: Long) {
         updateAttributes(token, deviceId) { attrs -> attrs.remove("kwListen") }
