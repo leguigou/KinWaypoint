@@ -81,8 +81,12 @@ class TrackingService : Service(), LocationListener {
         /** L'enfant signale « je suis bien arrivé·e ». */
         const val ACTION_CHECKIN = "fr.kinwaypoint.app.action.CHECKIN"
         /** Notification balayée par l'utilisateur : on la réaffiche (le suivi continue). */
+        /** Notification balayée par l'utilisateur : on la laisse disparaître (plus de réaffichage). */
         const val ACTION_RESHOW = "fr.kinwaypoint.app.action.RESHOW"
-        private const val CHANNEL_ID = "tracking"
+        // Nouveau canal « discret » : l'importance d'un canal existant ne peut plus être
+        // changée par l'appli, d'où un nouvel identifiant (l'ancien est supprimé).
+        private const val CHANNEL_ID = "tracking_quiet"
+        private const val OLD_CHANNEL_ID = "tracking"
         private const val NOTIFICATION_ID = 42
         private const val TAG = "KinWaypoint"
         private const val TWO_MINUTES = 2 * 60 * 1000L
@@ -532,8 +536,18 @@ class TrackingService : Service(), LocationListener {
             return START_NOT_STICKY
         }
 
-        try {
-            // Texte courant gardé : une notification réaffichée (ACTION_RESHOW) ne repart pas à zéro.
+        // Notification balayée : on la laisse partie (avant, elle revenait aussitôt et
+        // encombrait le volet). Le suivi continue ; elle réapparaît au prochain démarrage.
+        if (intent?.action == ACTION_RESHOW) {
+            dismissed = true
+            return START_STICKY
+        }
+        // Déjà au premier plan et notification balayée : un réveil (position demandée,
+        // réglage reçu, « bien là ») ne la refait pas apparaître. Ces demandes arrivent par
+        // startService (service déjà lancé), sans obligation de repasser au premier plan.
+        val quietWake = started && dismissed &&
+            intent?.action in setOf(ACTION_PING, ACTION_RELOAD, ACTION_CHECKIN)
+        if (!quietWake) try {
             val notification = buildNotification(notificationText)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
@@ -1112,15 +1126,20 @@ class TrackingService : Service(), LocationListener {
 
     private fun createChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            // Importance minimale : pas d'icône dans la barre d'état, rangée tout en bas avec les
+            // notifications silencieuses, sur une ligne, sans son ni pastille sur l'icône.
             val channel = NotificationChannel(
                 CHANNEL_ID,
                 getString(R.string.notification_channel),
-                NotificationManager.IMPORTANCE_LOW,
+                NotificationManager.IMPORTANCE_MIN,
             ).apply {
-                description = "Position envoyée au serveur familial"
+                description = "Indique que la position est partagée (obligatoire sous Android)"
                 setShowBadge(false)
+                setSound(null, null)
+                enableVibration(false)
             }
             val manager = getSystemService(NotificationManager::class.java)
+            runCatching { manager.deleteNotificationChannel(OLD_CHANNEL_ID) }
             manager.createNotificationChannel(channel)
         }
     }
@@ -1151,7 +1170,9 @@ class TrackingService : Service(), LocationListener {
             )
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setSilent(true)
+            .setShowWhen(false)
             .build()
     }
 
@@ -1159,10 +1180,16 @@ class TrackingService : Service(), LocationListener {
     /** Début du fonctionnement au premier plan (0 = jamais démarré correctement). */
     private var runningSince = 0L
 
+    /** L'utilisateur a balayé la notification du suivi : on ne la remet pas (sauf SOS). */
+    @Volatile private var dismissed = false
+
     private fun notify(text: String) {
         // Même texte : rien à redessiner (la notification permanente reste calme et silencieuse).
         if (text == notificationText) return
         notificationText = text
+        // Balayée : on ne la fait pas revenir pour un simple changement d'état, seulement pour un SOS.
+        if (dismissed && !text.contains("SOS")) return
+        dismissed = false
         val manager = getSystemService(NotificationManager::class.java)
         manager.notify(NOTIFICATION_ID, buildNotification(text))
     }

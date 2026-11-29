@@ -346,7 +346,10 @@ demande pas de mise à jour. En cas de doute, mettre à jour.
 
 28. **Notifications sur le téléphone d'un enfant : le strict minimum.**
     Autorisées : la notification permanente du suivi (obligatoire, canal
-    IMPORTANCE_LOW, texte stable, redessinée seulement si le texte change),
+    `tracking_quiet` en IMPORTANCE_MIN — l'importance d'un canal existant ne
+    change plus, d'où un nouvel identifiant —, texte stable, redessinée
+    seulement si le texte change ; balayée, elle ne revient pas : drapeau
+    `dismissed`, réveils PING/RELOAD/CHECKIN sans `startForeground`, sauf SOS),
     la mise à jour disponible, la sonnerie à distance (le temps de l'arrêter)
     et l'écoute en direct (transparence, jamais masquée). Les alertes de la
     famille (SOS, lieux, batterie…) sont réservées au mode parent : le jeton

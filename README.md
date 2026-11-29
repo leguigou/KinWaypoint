@@ -199,8 +199,8 @@ Un serveur **Traccar** collecte, stocke et déclenche les alertes.
   Cet accès (valable un an) est renouvelé automatiquement par l'appli d'un
   parent administrateur ; s'il expire, le check-up de l'enfant le signale.
 - **Téléphone de l'enfant sans notifications inutiles** : seulement la
-  notification permanente du suivi (calme, sans son, plus redessinée à chaque
-  envoi), la mise à jour disponible, la sonnerie lancée par un parent et
+  notification permanente du suivi (discrète : pas d'icône dans la barre
+  d'état, rangée avec les silencieuses, ne revient pas si on la balaie), la mise à jour disponible, la sonnerie lancée par un parent et
   l'écoute en direct. Les alertes de la famille ne vont qu'aux parents.
 - **Économie d'énergie plus fiable** : plus de fausse détection « en voiture »
   à la maison (qui empêchait l'économie) ; le téléphone affiche « économie ·
