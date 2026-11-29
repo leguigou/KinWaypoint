@@ -22,6 +22,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
+import androidx.compose.material.icons.filled.Eco
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -257,6 +260,32 @@ fun BatteryDialog(
                             tint = batteryColor(level, member.position?.charging == true),
                         )
                         Text("$level %", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = batteryColor(level, member.position?.charging == true))
+                    }
+                }
+
+                // Économie d'énergie : état actuel et règle, pour comprendre pourquoi la feuille
+                // verte est là (ou pas).
+                val ecoOn = member.position?.eco == true && member.position?.charging != true
+                Row(
+                    Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
+                        .background((if (ecoOn) EcoGreen else Muted).copy(alpha = 0.12f))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(Icons.Default.Eco, contentDescription = null, tint = if (ecoOn) EcoGreen else Muted, modifier = Modifier.size(20.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            if (ecoOn) "Économie d'énergie active" else "Économie d'énergie inactive",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            "Sur le Wi-Fi d'une box" + (member.saverBelow.takeIf { it > 0 }?.let { " ou sous $it % de batterie" } ?: "") +
+                                ", jamais en charge.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Muted,
+                        )
                     }
                 }
 

@@ -28,6 +28,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Eco
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.BatteryFull
@@ -749,6 +750,11 @@ fun StatusCard(status: TrackingStatusState, permissions: PermissionSnapshot) {
             status.accuracy?.let { HeroChip(Icons.Default.GpsFixed, "± ${it.toInt()} m") }
             if (status.running && status.still) HeroChip(Icons.Default.Schedule, "toutes les 10 min")
             if (status.running && status.boosting) HeroChip(Icons.Default.MyLocation, "suivi rapproché")
+            // Économie d'énergie visible sur le téléphone lui-même (et sa raison) : la feuille verte
+            // côté parents n'apparaît qu'avec la position suivante.
+            if (status.running && status.eco) {
+                HeroChip(Icons.Default.Eco, if (status.ecoReason == "wifi") "économie · Wi-Fi de la maison" else "économie · batterie faible")
+            }
         }
         if (status.queued > 0) {
             Text(if (status.queued == 1) "1 position gardée en attendant le réseau" else "${status.queued} positions gardées en attendant le réseau", color = Color.White, style = MaterialTheme.typography.bodySmall)

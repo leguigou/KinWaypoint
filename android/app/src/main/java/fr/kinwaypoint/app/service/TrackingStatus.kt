@@ -30,6 +30,8 @@ data class TrackingStatusState(
     val boosting: Boolean = false,
     /** Économie d'énergie active (Wi-Fi d'une box, ou batterie sous le seuil). */
     val eco: Boolean = false,
+    /** Raison de l'économie : « wifi » (Wi-Fi d'une box) ou « battery » (sous le seuil). */
+    val ecoReason: String? = null,
 )
 
 /** État partagé entre le service de suivi et l'interface (volontairement simple). */

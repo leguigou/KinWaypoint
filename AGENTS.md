@@ -292,7 +292,13 @@ demande pas de mise à jour. En cas de doute, mettre à jour.
     (pas de GPS), intervalles ≥ 15 min, accéléromètre coupé, pas ignorés sur le
     Wi-Fi. L'état part avec chaque position (`eco`, colonne `eco` de la
     `FixQueue` v5) et s'affiche par une feuille verte. Couleurs de batterie :
-    toujours `batteryColor()`.
+    toujours `batteryColor()`. Le mode voiture n'est déclenché que par une
+    mesure précise (≤ 50 m) : les positions réseau à l'arrêt « sautent » et
+    donnaient une fausse voiture à la maison, qui coupait l'économie. Le Wi-Fi
+    de box est aussi relu à la demande (`boxWifiNow`), et le niveau de batterie
+    est mis à jour AVANT de décider de l'économie d'une position. Raison
+    affichée côté téléphone (`TrackingStatus.ecoReason`) et état + règle dans
+    la fenêtre batterie côté parent.
 
 22. **SMS de secours** : chaque appli parent écrit son numéro (attribut
     `kwPhone` de son compte, `setOwnPhone`) dans l'attribut `kwSosPhones`

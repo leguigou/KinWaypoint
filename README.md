@@ -198,6 +198,10 @@ Un serveur **Traccar** collecte, stocke et déclenche les alertes.
   famille (QR code récent), sinon il ne peut pas lire qu'il est désactivé.
   Cet accès (valable un an) est renouvelé automatiquement par l'appli d'un
   parent administrateur ; s'il expire, le check-up de l'enfant le signale.
+- **Économie d'énergie plus fiable** : plus de fausse détection « en voiture »
+  à la maison (qui empêchait l'économie) ; le téléphone affiche « économie ·
+  Wi-Fi de la maison » ou « · batterie faible », et la fenêtre batterie côté
+  parent dit si l'économie est active et quand elle s'applique.
 - **Synchro légère** : à l'ouverture de l'accueil, l'appli ne renvoie plus
   tous les réglages de la famille au serveur ; elle lit ce qui existe et
   n'envoie que ce qui manque, et seulement si la famille ou les lieux ont

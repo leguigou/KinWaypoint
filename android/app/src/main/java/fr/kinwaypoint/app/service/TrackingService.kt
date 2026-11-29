@@ -298,7 +298,18 @@ class TrackingService : Service(), LocationListener {
     @Volatile private var lastBatteryLevel = 100
     private val mainHandler = android.os.Handler(Looper.getMainLooper())
     /** Économie « box » : sur le Wi-Fi d'une box, et pas en voiture (Wi-Fi de bord). */
-    private val ecoWifi: Boolean get() = onBoxWifi && !inVehicle
+    private val ecoWifi: Boolean get() = (onBoxWifi || boxWifiNow()) && !inVehicle
+
+    /**
+     * Relecture directe du réseau actuel (en plus de l'écoute du réseau) : si un
+     * changement de réseau a été manqué, l'économie se met quand même en place.
+     */
+    private fun boxWifiNow(): Boolean = runCatching {
+        val manager = getSystemService(ConnectivityManager::class.java)
+        val caps = manager.getNetworkCapabilities(manager.activeNetwork) ?: return@runCatching false
+        caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) &&
+            caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+    }.getOrDefault(false)
     /** Économie « batterie » : sous le seuil réglé par les parents (0 = jamais). */
     private val ecoBattery: Boolean get() = (config?.saverBelow ?: 0).let { t -> t > 0 && lastBatteryLevel in 1..t }
     /** Économie d'énergie : jamais quand le téléphone est branché. */
@@ -316,7 +327,7 @@ class TrackingService : Service(), LocationListener {
         if (now == ecoApplied) return
         ecoApplied = now
         Log.i(TAG, if (now) "économie d'énergie (${if (ecoWifi) "Wi-Fi d'une box" else "batterie faible"})" else "fin de l'économie d'énergie")
-        TrackingStatus.update { it.copy(eco = now) }
+        TrackingStatus.update { it.copy(eco = now, ecoReason = if (!now) null else if (ecoWifi) "wifi" else "battery") }
         if (now) watchPhoneMotion(false) else if (!still) watchPhoneMotion(!eco)
         if (started) registerLocation()
     }
@@ -681,7 +692,10 @@ class TrackingService : Service(), LocationListener {
         } == true
         lastSpeedFix = location
         if ((kmh != null && kmh > 5) || movedSincePrevious) movementDetected() else checkBoostExpired()
-        updateVehicle(kmh != null && kmh > fr.kinwaypoint.app.motion.MotionAnalyzer.VEHICLE_KMH)
+        // Voiture seulement sur une mesure précise (GPS, ≤ 50 m) : à l'arrêt, les positions
+        // réseau (± 100 m et plus) « sautent » d'une antenne à l'autre et donnaient une fausse
+        // vitesse de voiture à la maison… ce qui coupait l'économie d'énergie et rallumait le GPS.
+        updateVehicle(kmh != null && kmh > fr.kinwaypoint.app.motion.MotionAnalyzer.VEHICLE_KMH && location.accuracy <= 50f)
         checkProbeEnded()
 
         updateMotion(location)
@@ -829,6 +843,9 @@ class TrackingService : Service(), LocationListener {
         if (alarm == null && sosNow == null && !still) lastQueuedLocation = location
 
         val (battery, charging) = readBattery()
+        // Niveau du moment AVANT de décider de l'économie (avant : celui de la mesure précédente).
+        lastBatteryLevel = battery
+        updateEco()
         // Batterie faible : une seule alerte sous 15 % ; réarmée après recharge (≥ 25 % ou en charge).
         var alarm = alarm
         if (charging || battery >= 25) pushPrefs.edit().putBoolean("lowBatterySent", false).apply()
