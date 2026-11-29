@@ -198,6 +198,15 @@ Un serveur **Traccar** collecte, stocke et déclenche les alertes.
   famille (QR code récent), sinon il ne peut pas lire qu'il est désactivé.
   Cet accès (valable un an) est renouvelé automatiquement par l'appli d'un
   parent administrateur ; s'il expire, le check-up de l'enfant le signale.
+- **Téléphone mal réglé visible à distance** : la carte d'un enfant signale
+  « Position pas en « Toujours autoriser » », « Optimisation de la batterie
+  encore active », notifications coupées, localisation éteinte ou appli à
+  mettre à jour, avec la marche à suivre.
+- **Ouverture instantanée** de l'accueil : la dernière famille connue s'affiche
+  tout de suite (avec son heure), puis s'actualise.
+- **Envois groupés** : en déplacement, les positions partent par paquets au
+  plus une fois par minute (la puce réseau est très gourmande) ; SOS, « bien
+  là » et actualisation demandée partent toujours aussitôt.
 - **Plages horaires de suivi**, comme des réveils (Paramètres → Famille →
   fiche du membre → Plages horaires) : jours + heures, en **pause** (la nuit :
   GPS coupé, rien n'est envoyé, juste un signe de vie léger pour éviter

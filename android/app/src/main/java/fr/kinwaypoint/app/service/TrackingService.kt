@@ -109,6 +109,8 @@ class TrackingService : Service(), LocationListener {
         private const val PROBE_MS = 2 * 60 * 1000L
         /** Pause programmée : un signe de vie au plus toutes les 45 min (sans mesure). */
         private const val HEARTBEAT_MS = 45 * 60 * 1000L
+        /** Envois groupés : au plus un réveil de la puce réseau par minute (hors alerte). */
+        private const val BATCH_MS = 60 * 1000L
         /** Sans vitesse de voiture depuis 3 min (feu, bouchon, parking) : plus « en voiture ». */
         private const val VEHICLE_GRACE_MS = 3 * 60 * 1000L
         /** Au-delà de cette marge d'erreur (m), une position est « grossière » (antennes, Wi-Fi lointain). */
@@ -534,6 +536,31 @@ class TrackingService : Service(), LocationListener {
         if (analyzer.cadence(now) >= 40) movementDetected()
     }
 
+    // --- Envois groupés --------------------------------------------------------------
+    private var batchJob: Job? = null
+    @Volatile private var lastFlushElapsed = 0L
+
+    /**
+     * Envoie tout de suite si c'est urgent ou si rien n'est parti depuis une minute (premier
+     * point après un arrêt, cadences lentes) ; sinon un seul envoi groupé au bout de la minute.
+     */
+    private fun flushSoon(urgent: Boolean) {
+        val now = SystemClock.elapsedRealtime()
+        if (urgent || now - lastFlushElapsed >= BATCH_MS) {
+            batchJob?.cancel()
+            batchJob = null
+            lastFlushElapsed = now
+            flush()
+            return
+        }
+        if (batchJob?.isActive == true) return
+        batchJob = scope.launch {
+            delay(BATCH_MS - (now - lastFlushElapsed))
+            lastFlushElapsed = SystemClock.elapsedRealtime()
+            flush()
+        }
+    }
+
     // Envoi : une seule boucle à la fois, relancée si besoin.
     private val flushLock = Mutex()
     @Volatile private var flushRequested = false
@@ -574,6 +601,24 @@ class TrackingService : Service(), LocationListener {
         override fun onReceive(context: Context, intent: Intent) {
             getSharedPreferences("unlock", Context.MODE_PRIVATE).edit().putLong("at", System.currentTimeMillis()).apply()
         }
+    }
+
+    /**
+     * Réglages du téléphone qui empêchent un suivi fiable, lus au moment de l'envoi :
+     * bg = localisation pas en « Toujours », bat = optimisation de la batterie active,
+     * notif = notifications coupées, loc = localisation du téléphone éteinte.
+     */
+    private fun phoneHealth(): fr.kinwaypoint.app.net.PhoneHealth {
+        val problems = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                ContextCompat.checkSelfPermission(this@TrackingService, Manifest.permission.ACCESS_BACKGROUND_LOCATION) != PackageManager.PERMISSION_GRANTED
+            ) add("bg")
+            val power = getSystemService(android.os.PowerManager::class.java)
+            if (power != null && !power.isIgnoringBatteryOptimizations(packageName)) add("bat")
+            if (!androidx.core.app.NotificationManagerCompat.from(this@TrackingService).areNotificationsEnabled()) add("notif")
+            if (!androidx.core.location.LocationManagerCompat.isLocationEnabled(locationManager)) add("loc")
+        }
+        return fr.kinwaypoint.app.net.PhoneHealth(fr.kinwaypoint.app.BuildConfig.VERSION_NAME, fr.kinwaypoint.app.BuildConfig.VERSION_CODE, problems)
     }
 
     private fun lastUnlockAt(): Long? =
@@ -1002,7 +1047,9 @@ class TrackingService : Service(), LocationListener {
         scope.launch {
             queue.add(fix)
             refreshQueueStatus()
-            flush()
+            // Alerte (SOS, bien là, batterie) ou position demandée : tout de suite. Sinon, envois
+            // regroupés : la puce réseau, très gourmande, se réveille une fois par minute au plus.
+            flushSoon(urgent = alarm != null || sosNow != null)
         }
     }
 
@@ -1078,7 +1125,7 @@ class TrackingService : Service(), LocationListener {
 
             for (entry in batch) {
                 val token = pushTokenToSend()
-                val result = client.send(cfg.serverUrl, cfg.deviceId, entry.fix, token, lastUnlockAt())
+                val result = client.send(cfg.serverUrl, cfg.deviceId, entry.fix, token, lastUnlockAt(), phoneHealth())
                 if (result.isFailure) {
                     // Garde-fou : une position REFUSÉE par le serveur (4xx) 10 fois de suite est
                     // écartée, sinon elle bloquerait toute la file. Une panne du serveur (5xx,

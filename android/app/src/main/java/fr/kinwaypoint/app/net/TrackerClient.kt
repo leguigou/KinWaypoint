@@ -34,6 +34,12 @@ class TrackerClient {
         notificationToken: String? = null,
         /** Dernier déverrouillage du téléphone (ms), lu au moment de l'envoi : toujours la valeur la plus récente. */
         lastUnlockAt: Long? = null,
+        /**
+         * État du téléphone lu au moment de l'envoi : version de l'appli et réglages
+         * manquants (« bg », « bat », « notif », « loc »), pour que les parents voient à
+         * distance un téléphone mal réglé. Rien de personnel.
+         */
+        health: PhoneHealth? = null,
     ): Result<String> = runCatching {
         val body = FormBody.Builder()
             .add("id", deviceId)
@@ -66,6 +72,12 @@ class TrackerClient {
                 lastUnlockAt?.takeIf { it > 0 }?.let { add("unlock", (it / 1000L).toString()) }
                 // Économie d'énergie active (« eco » : pas un nom réservé du protocole OsmAnd).
                 if (fix.eco) add("eco", "true")
+                // « appv » / « health » : pas des noms réservés du protocole OsmAnd.
+                health?.let {
+                    add("appv", it.versionName)
+                    add("appc", it.versionCode.toString())
+                    add("health", it.problems.joinToString("+").ifBlank { "ok" })
+                }
             }
             .build()
 
@@ -89,3 +101,6 @@ class TrackerClient {
 
 /** Position refusée par le serveur lui-même (erreur 4xx), pas une panne passagère. */
 class RejectedException(val code: Int) : Exception("HTTP $code")
+
+/** Version de l'appli et réglages manquants du téléphone, envoyés avec chaque position. */
+data class PhoneHealth(val versionName: String, val versionCode: Int, val problems: List<String>)

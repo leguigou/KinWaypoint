@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Eco
@@ -395,14 +396,20 @@ fun ParentHomeScreen(
         }
     }
 
+    val homeCache = remember(config.token) { HomeCache(trackingContext, config.token) }
+
     suspend fun refresh() {
         val result = withContext(Dispatchers.IO) {
             runCatching {
-                val list = api.members(config.token)
+                val raw = api.membersRaw(config.token)
+                val list = api.membersFromRaw(raw)
+                homeCache.saveMembers(raw)
                 list to api.recentAlarms(config.token, list.map { it.id })
             }
         }
-        withContext(Dispatchers.IO) { runCatching { api.places(config.token) } }.onSuccess { places = it }
+        withContext(Dispatchers.IO) {
+            runCatching { api.placesRaw(config.token).also { homeCache.savePlaces(it) }.let { api.placesFromRaw(it) } }
+        }.onSuccess { places = it }
         result.onSuccess { (list, recent) ->
             // Parent en mode fantôme : invisible ici, sauf pour lui-même.
             members = list.filter { !it.ghost || it.id == ownDeviceId }.map { fresh ->
@@ -462,6 +469,26 @@ fun ParentHomeScreen(
         if (message.hasEvents) refreshTick++
     }
     val liveNow by rememberUpdatedState(live)
+
+    // Ouverture instantanée : la dernière famille connue (gardée sur ce téléphone) s'affiche
+    // tout de suite, avec son heure, pendant que le serveur répond.
+    LaunchedEffect(config.token) {
+        val cached = withContext(Dispatchers.IO) {
+            runCatching {
+                Triple(
+                    homeCache.members()?.let { api.membersFromRaw(it) },
+                    homeCache.places()?.let { api.placesFromRaw(it) },
+                    homeCache.savedAt(),
+                )
+            }.getOrNull()
+        }
+        if (cached != null && members.isEmpty() && cached.first != null) {
+            members = cached.first!!.filter { !it.ghost || it.id == ownDeviceId }
+            cached.second?.let { if (places.isEmpty()) places = it }
+            refreshedAt = cached.third
+            loading = false
+        }
+    }
 
     // Notification reçue pendant que l'appli est ouverte : actualisation immédiate.
     LaunchedEffect(Unit) {
@@ -1187,6 +1214,9 @@ private fun MemberCard(
             }
         }
 
+        // --- Téléphone mal réglé ou appli ancienne : visible d'ici, sans le prendre en main ---
+        if (!isMe && position != null) PhoneHealthRow(member.name, position)
+
         // --- Activité du jour : pas, à pied, en voiture, objectif ------------------
         // Après minuit, les pas d'une position d'hier repartent à 0.
         val steps = position?.stepsToday()
@@ -1517,4 +1547,105 @@ private fun ActionRow(icon: ImageVector, label: String, tint: Color, onClick: ()
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Muted)
         }
     }
+}
+
+/** Libellés des réglages manquants remontés par le téléphone (attribut « health »). */
+internal fun healthLabel(code: String): String = when (code) {
+    "bg" -> "Position pas en « Toujours autoriser »"
+    "bat" -> "Optimisation de la batterie encore active"
+    "notif" -> "Notifications de l'appli coupées"
+    "loc" -> "Localisation du téléphone éteinte"
+    else -> code
+}
+
+/**
+ * Bandeau discret de la carte d'un membre quand son téléphone est mal réglé (le suivi
+ * risque de s'arrêter) ou que son appli est en retard. Toucher = détail et marche à suivre.
+ */
+@Composable
+private fun PhoneHealthRow(name: String, position: fr.kinwaypoint.app.net.MemberPosition) {
+    val outdated = position.appCode?.let { it < fr.kinwaypoint.app.BuildConfig.VERSION_CODE } == true
+    if (position.health.isEmpty() && !outdated) return
+    var open by remember { mutableStateOf(false) }
+    val problems = position.health.isNotEmpty()
+    val container = if (problems) AppTheme.colors.softWarning else AppTheme.colors.softPrimary
+    val content = if (problems) AppTheme.colors.onSoftWarning else MaterialTheme.colorScheme.primary
+    Row(
+        Modifier.fillMaxWidth().clip(CircleShape).background(container)
+            .clickable(onClickLabel = "Voir le détail") { open = true }
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(if (problems) Icons.Default.Warning else Icons.Default.SystemUpdate, contentDescription = null, tint = content, modifier = Modifier.size(18.dp))
+        Text(
+            when {
+                position.health.size == 1 -> healthLabel(position.health.first())
+                problems -> "${position.health.size} réglages à corriger sur son téléphone"
+                else -> "Mise à jour à installer sur son téléphone"
+            },
+            style = MaterialTheme.typography.labelLarge,
+            color = content,
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = content, modifier = Modifier.size(18.dp))
+    }
+    if (open) {
+        AlertDialog(
+            onDismissRequest = { open = false },
+            icon = { Icon(if (problems) Icons.Default.Warning else Icons.Default.SystemUpdate, contentDescription = null) },
+            title = { Text("Téléphone de $name") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    position.health.forEach { code ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("•", color = AppTheme.colors.warningStrong)
+                            Text(healthLabel(code), style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                    if (outdated) {
+                        Text(
+                            "Appli ${position.appVersion ?: "ancienne"} sur son téléphone : une mise à jour l'attend (bandeau en haut de son accueil).",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                    if (problems) {
+                        Text(
+                            "Sur son téléphone : ouvre KinWaypoint, touche le cadenas, entre ton code PIN, puis « Check-up » : " +
+                                "chaque point a un bouton « Corriger ». Sans ces réglages, Android peut couper le suivi.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Muted,
+                        )
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { open = false }) { Text("Compris") } },
+        )
+    }
+}
+
+/**
+ * Copie locale de la famille (réponses brutes du serveur) pour une ouverture instantanée
+ * de l'accueil. Rangée dans les fichiers privés de l'appli (sauvegarde Android coupée),
+ * par compte : un autre compte ne relit jamais la famille d'un autre.
+ */
+private class HomeCache(context: android.content.Context, token: String) {
+    private val dir = java.io.File(context.filesDir, "home_cache/${token.hashCode().toUInt()}").apply { mkdirs() }
+    private fun file(name: String) = java.io.File(dir, name)
+
+    fun saveMembers(raw: Pair<String, String>) = runCatching {
+        file("devices.json").writeText(raw.first)
+        file("positions.json").writeText(raw.second)
+    }
+
+    fun savePlaces(raw: String) = runCatching { file("places.json").writeText(raw) }
+
+    fun members(): Pair<String, String>? =
+        if (file("devices.json").exists() && file("positions.json").exists()) file("devices.json").readText() to file("positions.json").readText() else null
+
+    fun places(): String? = file("places.json").takeIf { it.exists() }?.readText()
+
+    fun savedAt(): Long = file("positions.json").lastModified()
 }

@@ -381,6 +381,21 @@ demande pas de mise à jour. En cas de doute, mettre à jour.
     « Hors ligne » (`Member.pausedUntil`) ; côté enfant : bandeau « Pause
     programmée » (transparence).
 
+30. **État du téléphone remonté aux parents** : chaque envoi porte `appv`
+    (versionName), `appc` (versionCode) et `health` (« ok » ou codes joints par
+    « + » : `bg` position pas en « Toujours », `bat` optimisation batterie,
+    `notif` notifications coupées, `loc` localisation éteinte), calculés AU
+    MOMENT DE L'ENVOI (`phoneHealth()`, pas de colonne `FixQueue`). Côté
+    parent : `MemberPosition.health` / `appCode`, bandeau `PhoneHealthRow` sur
+    la carte du membre (détail + marche à suivre). Tout nouveau réglage
+    indispensable côté enfant s'ajoute aussi ici.
+31. **Ouverture instantanée** : `HomeCache` (fichiers privés `home_cache/<compte>`)
+    garde les réponses brutes `membersRaw` / `placesRaw` ; l'accueil les
+    affiche avant la réponse du serveur, avec leur heure (« Actualisé à »).
+32. **Envois groupés** (`flushSoon`) : hors alerte ou position demandée, au plus
+    un envoi par minute (`BATCH_MS`) ; un SOS, « bien là », la batterie faible et
+    une actualisation demandée partent tout de suite.
+
 ## Git
 
 - Travailler sur la branche indiquée par la session ; ne jamais réécrire

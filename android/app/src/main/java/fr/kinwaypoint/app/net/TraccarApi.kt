@@ -125,6 +125,11 @@ data class MemberPosition(
     val eco: Boolean = false,
     /** Dernier déverrouillage du téléphone (ms), ou null si inconnu. */
     val unlockAt: Long? = null,
+    /** Version de l'appli sur ce téléphone (« 0.49.0 »), si elle l'envoie. */
+    val appVersion: String? = null,
+    val appCode: Int? = null,
+    /** Réglages manquants du téléphone (bg, bat, notif, loc) ; vide = tout va bien. */
+    val health: List<String> = emptyList(),
 )
 
 /** Un lieu de la famille (zone circulaire Traccar) : maison, école… */
@@ -304,9 +309,16 @@ class TraccarApi(baseUrl: String) {
     }
 
     /** Tous les membres visibles par ce compte, avec leur dernière position. */
-    fun members(token: String): List<Member> {
-        val devices = getArray(token, url("api/devices"))
-        val positions = getArray(token, url("api/positions"))
+    fun members(token: String): List<Member> = membersFromRaw(membersRaw(token))
+
+    /** Réponses brutes du serveur (appareils, positions), gardées sur le téléphone pour l'ouverture instantanée. */
+    fun membersRaw(token: String): Pair<String, String> =
+        getArray(token, url("api/devices")).toString() to getArray(token, url("api/positions")).toString()
+
+    /** Membres reconstruits à partir des réponses brutes (serveur ou copie locale). */
+    fun membersFromRaw(raw: Pair<String, String>): List<Member> {
+        val devices = JSONArray(raw.first)
+        val positions = JSONArray(raw.second)
 
         val byDevice = HashMap<Long, MemberPosition>()
         for (i in 0 until positions.length()) {
@@ -371,6 +383,9 @@ class TraccarApi(baseUrl: String) {
                 kmh = attrs?.takeIf { it.has("kmh") }?.optDouble("kmh") ?: p.optDouble("speed", 0.0) * 1.852,
                 eco = attrs?.let { a -> a.optBoolean("eco", false) || a.optString("eco") == "true" } == true,
                 unlockAt = attrs?.takeIf { it.has("unlock") }?.optDouble("unlock")?.takeIf { it > 0 }?.let { (it * 1000).toLong() },
+                appVersion = attrs?.optString("appv")?.takeIf { it.isNotBlank() },
+                appCode = attrs?.takeIf { it.has("appc") }?.optDouble("appc")?.toInt(),
+                health = attrs?.optString("health")?.takeIf { it.isNotBlank() && it != "ok" }?.split("+")?.filter { it.isNotBlank() }.orEmpty(),
             )
     }
 
@@ -744,8 +759,12 @@ class TraccarApi(baseUrl: String) {
     // --- Lieux (zones Traccar) --------------------------------------------------------
 
     /** Lieux circulaires de la famille. Les zones polygonales (créées sur le web) sont ignorées. */
-    fun places(token: String): List<Place> {
-        val array = getArray(token, url("api/geofences"))
+    fun places(token: String): List<Place> = placesFromRaw(placesRaw(token))
+
+    fun placesRaw(token: String): String = getArray(token, url("api/geofences")).toString()
+
+    fun placesFromRaw(raw: String): List<Place> {
+        val array = JSONArray(raw)
         val circle = Regex("""CIRCLE\s*\(\s*(-?[0-9.]+)\s+(-?[0-9.]+)\s*,\s*([0-9.]+)\s*\)""")
         return (0 until array.length()).mapNotNull { i ->
             val g = array.getJSONObject(i)

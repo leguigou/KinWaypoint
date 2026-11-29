@@ -22,8 +22,8 @@ android {
         applicationId = "fr.kinwaypoint.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 102
-        versionName = "0.48.0"
+        versionCode = 103
+        versionName = "0.49.0"
 
         buildConfigField("String", "FAMILY_HUB", "\"$familyHub\"")
 
