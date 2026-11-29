@@ -47,7 +47,18 @@ data class Member(
     val hidden: Boolean = false,
     /** Économie d'énergie sévère sous ce niveau de batterie (%), 0 = jamais (attribut kwSaverBelow). */
     val saverBelow: Int = 0,
-)
+    /** Plages horaires de suivi (pause, économie), attribut kwSchedule. */
+    val schedule: List<TrackingSlot> = emptyList(),
+) {
+    /** Pause programmée en cours (ex. la nuit) et heure de reprise (ms), ou null. */
+    fun pausedUntil(now: java.time.LocalDateTime = java.time.LocalDateTime.now()): Long? {
+        val day = now.dayOfWeek.value
+        val minute = now.hour * 60 + now.minute
+        if (TrackingSchedule.modeAt(schedule, day, minute) != SlotMode.PAUSE) return null
+        val left = TrackingSchedule.minutesUntilChange(schedule, day, minute) ?: return Long.MAX_VALUE
+        return System.currentTimeMillis() + left * 60_000L
+    }
+}
 
 /**
  * Cadences d'envoi des positions (secondes) : normale, en mouvement (déplacement
@@ -114,6 +125,11 @@ data class MemberPosition(
     val eco: Boolean = false,
     /** Dernier déverrouillage du téléphone (ms), ou null si inconnu. */
     val unlockAt: Long? = null,
+    /** Version de l'appli sur ce téléphone (« 0.49.0 »), si elle l'envoie. */
+    val appVersion: String? = null,
+    val appCode: Int? = null,
+    /** Réglages manquants du téléphone (bg, bat, notif, loc) ; vide = tout va bien. */
+    val health: List<String> = emptyList(),
 )
 
 /** Un lieu de la famille (zone circulaire Traccar) : maison, école… */
@@ -293,9 +309,16 @@ class TraccarApi(baseUrl: String) {
     }
 
     /** Tous les membres visibles par ce compte, avec leur dernière position. */
-    fun members(token: String): List<Member> {
-        val devices = getArray(token, url("api/devices"))
-        val positions = getArray(token, url("api/positions"))
+    fun members(token: String): List<Member> = membersFromRaw(membersRaw(token))
+
+    /** Réponses brutes du serveur (appareils, positions), gardées sur le téléphone pour l'ouverture instantanée. */
+    fun membersRaw(token: String): Pair<String, String> =
+        getArray(token, url("api/devices")).toString() to getArray(token, url("api/positions")).toString()
+
+    /** Membres reconstruits à partir des réponses brutes (serveur ou copie locale). */
+    fun membersFromRaw(raw: Pair<String, String>): List<Member> {
+        val devices = JSONArray(raw.first)
+        val positions = JSONArray(raw.second)
 
         val byDevice = HashMap<Long, MemberPosition>()
         for (i in 0 until positions.length()) {
@@ -360,6 +383,9 @@ class TraccarApi(baseUrl: String) {
                 kmh = attrs?.takeIf { it.has("kmh") }?.optDouble("kmh") ?: p.optDouble("speed", 0.0) * 1.852,
                 eco = attrs?.let { a -> a.optBoolean("eco", false) || a.optString("eco") == "true" } == true,
                 unlockAt = attrs?.takeIf { it.has("unlock") }?.optDouble("unlock")?.takeIf { it > 0 }?.let { (it * 1000).toLong() },
+                appVersion = attrs?.optString("appv")?.takeIf { it.isNotBlank() },
+                appCode = attrs?.takeIf { it.has("appc") }?.optDouble("appc")?.toInt(),
+                health = attrs?.optString("health")?.takeIf { it.isNotBlank() && it != "ok" }?.split("+")?.filter { it.isNotBlank() }.orEmpty(),
             )
     }
 
@@ -382,6 +408,7 @@ class TraccarApi(baseUrl: String) {
                 order = d.optJSONObject("attributes")?.takeIf { it.has("kwOrder") }?.optInt("kwOrder"),
                 hidden = d.optJSONObject("attributes")?.optBoolean("kwHidden", false) == true,
                 saverBelow = d.optJSONObject("attributes")?.optInt("kwSaverBelow", 0) ?: 0,
+                schedule = TrackingSchedule.parse(d.optJSONObject("attributes")?.optString("kwSchedule")),
                 cadence = d.optJSONObject("attributes")?.let { a ->
                     val n = a.optInt("kwIntNormal", 0); val m = a.optInt("kwIntMoving", 0); val s = a.optInt("kwIntStill", 0)
                     if (n > 0 && m > 0 && s > 0) Cadence(n, m, s) else null
@@ -681,6 +708,35 @@ class TraccarApi(baseUrl: String) {
     }
 
     /**
+     * Pas d'alerte d'arrivée / de départ pour SON PROPRE téléphone : les règles
+     * « entrée / sortie de lieu » de CE compte ne visent plus que les autres membres
+     * (always = false + un lien par appareil). Les autres parents, eux, gardent les leurs
+     * et continuent de savoir quand ce parent arrive. Liens vérifiés avant de passer
+     * always à faux (une règle ne doit jamais se retrouver sans appareil).
+     */
+    fun excludeSelfFromPlaceAlerts(token: String, ownDeviceId: Long, deviceIds: List<Long>) {
+        if (ownDeviceId == 0L) return
+        val targets = deviceIds.filter { it != ownDeviceId }
+        val rules = getArray(token, url("api/notifications"))
+        val linkedRules = targets.associateWith { linkedIds(token, "api/notifications", "deviceId", it) }
+        val ownLinked = linkedIds(token, "api/notifications", "deviceId", ownDeviceId)
+        for (i in 0 until rules.length()) {
+            val rule = rules.getJSONObject(i)
+            if (rule.optString("type") !in setOf("geofenceEnter", "geofenceExit")) continue
+            val id = rule.getLong("id")
+            val body = { d: Long -> JSONObject().put("deviceId", d).put("notificationId", id) }
+            val linked = targets.all { d -> linkedRules[d]?.contains(id) == true || permission(token, body(d), add = true) }
+            if (!linked) continue
+            if (ownLinked?.contains(id) != false) permission(token, body(ownDeviceId), add = false)
+            if (rule.optBoolean("always")) {
+                // PUT complet (Traccar refuse les mises à jour partielles).
+                rule.put("always", false)
+                putObject(token, url("api/notifications/$id"), rule.toString())
+            }
+        }
+    }
+
+    /**
      * Lieux à alertes : chaque appareil n'est rattaché qu'aux lieux qui le concernent.
      * Une lecture par appareil (lieux déjà liés), puis seulement les liens à ajouter ou
      * à retirer (avant : un envoi par lieu et par appareil, à chaque ouverture).
@@ -703,8 +759,12 @@ class TraccarApi(baseUrl: String) {
     // --- Lieux (zones Traccar) --------------------------------------------------------
 
     /** Lieux circulaires de la famille. Les zones polygonales (créées sur le web) sont ignorées. */
-    fun places(token: String): List<Place> {
-        val array = getArray(token, url("api/geofences"))
+    fun places(token: String): List<Place> = placesFromRaw(placesRaw(token))
+
+    fun placesRaw(token: String): String = getArray(token, url("api/geofences")).toString()
+
+    fun placesFromRaw(raw: String): List<Place> {
+        val array = JSONArray(raw)
         val circle = Regex("""CIRCLE\s*\(\s*(-?[0-9.]+)\s+(-?[0-9.]+)\s*,\s*([0-9.]+)\s*\)""")
         return (0 until array.length()).mapNotNull { i ->
             val g = array.getJSONObject(i)
@@ -906,6 +966,24 @@ class TraccarApi(baseUrl: String) {
             )
         }
         return locateNow(token, deviceId)
+    }
+
+    /** Plages horaires de suivi d'un appareil (vide = aucune), lues par le téléphone (RemoteActions). */
+    fun setSchedule(token: String, deviceId: Long, slots: List<TrackingSlot>) {
+        updateAttributes(token, deviceId) { attrs ->
+            if (slots.isEmpty()) attrs.remove("kwSchedule") else attrs.put("kwSchedule", TrackingSchedule.toJson(slots))
+        }
+    }
+
+    /**
+     * « Un parent a vu ton alerte » : accusé posé sur l'appareil de l'enfant (lu par son
+     * téléphone, qui arrête aussi de relancer le SOS), puis réveil pour qu'il le lise vite.
+     */
+    fun ackSos(token: String, deviceId: Long, by: String) {
+        updateAttributes(token, deviceId) { attrs ->
+            attrs.put("kwSosAck", JSONObject().put("at", System.currentTimeMillis()).put("by", by).toString())
+        }
+        runCatching { locateNow(token, deviceId) }
     }
 
     /** Fin d'écoute : la demande (salle + secret du micro) est effacée de l'appareil. */

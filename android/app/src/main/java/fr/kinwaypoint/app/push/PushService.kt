@@ -14,6 +14,7 @@ import fr.kinwaypoint.app.R
 import fr.kinwaypoint.app.data.SettingsRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -53,6 +54,13 @@ class PushService : FirebaseMessagingService() {
             }
             return
         }
+        // Téléphone d'enfant : jamais d'alertes de la famille (SOS, arrivées, batterie…),
+        // elles sont pour les parents. Cas d'un téléphone passé du mode parent au mode
+        // enfant, dont le jeton serait encore déclaré sur un compte parent.
+        val mode = runCatching {
+            kotlinx.coroutines.runBlocking { SettingsRepository(applicationContext).mode.first() }
+        }.getOrNull()
+        if (mode != fr.kinwaypoint.app.data.AppMode.PARENT) return
         val title = message.notification?.title
             ?: message.data["title"]
             ?: getString(R.string.app_name)

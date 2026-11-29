@@ -28,6 +28,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.NightsStay
+import androidx.compose.material.icons.filled.Eco
 import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.BatteryFull
@@ -138,6 +142,12 @@ fun ChildHomeScreen(
         return
     }
 
+    // Cartes hors ligne autour des lieux de la famille (gardés sur ce téléphone).
+    LaunchedEffect(Unit) {
+        val spots = fr.kinwaypoint.app.service.PlayLocation.knownPlaces(context).map { OfflineMaps.Spot(it.id, it.latitude, it.longitude) }
+        if (spots.isNotEmpty()) OfflineMaps.sync(context, spots)
+    }
+
     // Le suivi doit tourner dès qu'il est activé : si Android l'a arrêté, on le relance.
     LaunchedEffect(config, permissions.fineLocation, status.running) {
         if (config.enabled && config.isValid && permissions.fineLocation && !status.running) {
@@ -234,11 +244,28 @@ fun ChildHomeScreen(
                 OutlinedButton(
                     onClick = {
                         TrackingService.checkIn(context)
-                        Toast.makeText(context, "Message envoyé à ta famille ✅", Toast.LENGTH_LONG).show()
+                        Toast.makeText(context, "C'est noté : ta famille va être prévenue", Toast.LENGTH_SHORT).show()
                     },
                     modifier = Modifier.fillMaxWidth().height(52.dp),
                     shape = CircleShape,
                 ) { Text("✅ Je suis bien là") }
+                // Où en est le message : en attente (pas de réseau…) ou bien reçu.
+                when {
+                    status.checkInPending -> Text(
+                        "⏳ En attente du réseau : ton message partira tout seul dès que possible.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AppTheme.colors.onSoftWarning,
+                        modifier = Modifier.fillMaxWidth(),
+                        textAlign = TextAlign.Center,
+                    )
+                    status.checkInDeliveredAt?.let { System.currentTimeMillis() - it < 2 * 3600_000L } == true -> Text(
+                        "✓ Ta famille a reçu ton message à ${formatHourMinute(status.checkInDeliveredAt!!)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Ok,
+                        modifier = Modifier.fillMaxWidth(),
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
 
             // Transparence : ce que la famille voit de ce téléphone.
@@ -332,6 +359,7 @@ fun ChildSettingsScreen(
                             "listen" -> "Écoute en direct"
                             "security" -> "Sécurité"
                             "about" -> "À propos"
+                            "journal" -> "Journal du téléphone"
                             else -> "Réglages parent"
                         },
                         style = MaterialTheme.typography.headlineSmall,
@@ -409,6 +437,7 @@ fun ChildSettingsScreen(
                             else -> "Autorisée"
                         }) { category = "listen" }
                     ChildCategoryRow(Icons.Default.Lock, MaterialTheme.colorScheme.primary, "Sécurité", "Code PIN parent, mode de l'appareil") { category = "security" }
+                    ChildCategoryRow(Icons.AutoMirrored.Filled.ReceiptLong, Muted, "Journal du téléphone", "Veille, sorties de lieu, voiture, pause…") { category = "journal" }
                     ChildCategoryRow(Icons.Default.Info, Muted, "À propos", "Version ${fr.kinwaypoint.app.BuildConfig.VERSION_NAME}") { category = "about" }
                 }
             }
@@ -522,6 +551,8 @@ fun ChildSettingsScreen(
             }
 
             }
+
+            if (category == "journal") JournalContent()
 
             if (category == "about") {
                 SectionCard {
@@ -671,6 +702,11 @@ fun SosHoldButton(onTrigger: () -> Unit) {
 
 @Composable
 private fun SosFeedback(status: TrackingStatusState) {
+    val context = LocalContext.current
+    val ackState by fr.kinwaypoint.app.service.SosAck.ackFlow(context).collectAsState()
+    val sosAt by fr.kinwaypoint.app.service.SosAck.sosFlow(context).collectAsState()
+    // Accusé valable seulement pour le dernier SOS (pas un ancien).
+    val ack = ackState?.takeIf { sosAt > 0 && it.at >= sosAt && System.currentTimeMillis() - sosAt < 24 * 3600_000L }
     when {
         status.sosPending -> InfoCard(
             title = "Alerte SOS en cours d'envoi…",
@@ -679,9 +715,17 @@ private fun SosFeedback(status: TrackingStatusState) {
             icon = Icons.Default.Warning,
             tint = Danger,
         )
+        // Un parent a ouvert l'alerte : on le dit (rassurant), et les relances s'arrêtent.
+        ack != null -> InfoCard(
+            title = "${ack.by} a vu ton alerte",
+            detail = "À ${formatHourMinute(ack.at)}. Ta famille s'occupe de toi : garde le téléphone avec toi.",
+            container = AppTheme.colors.softSuccess,
+            icon = Icons.Default.CheckCircle,
+            tint = Ok,
+        )
         status.sosDeliveredAt != null -> InfoCard(
             title = "Alerte SOS reçue à ${formatTime(status.sosDeliveredAt)}",
-            detail = "Ta famille a été prévenue par le serveur.",
+            detail = "Ta famille a été prévenue. Si personne ne la voit, elle sera relancée toute seule dans 5 min.",
             container = AppTheme.colors.softSuccess,
             icon = Icons.Default.CheckCircle,
             tint = Ok,
@@ -696,6 +740,7 @@ fun StatusCard(status: TrackingStatusState, permissions: PermissionSnapshot) {
     val asleep = rememberAsleep()
     val (icon, title) = when {
         asleep -> Icons.Default.Bedtime to "En sommeil"
+        status.running && status.paused -> Icons.Default.NightsStay to "Pause programmée"
         !status.running -> Icons.Default.PauseCircle to "Suivi arrêté"
         status.lastOk == false -> Icons.Default.CloudOff to "En attente de réseau"
         status.lastSentAt == null -> Icons.Default.MyLocation to "Recherche d'une position…"
@@ -704,6 +749,7 @@ fun StatusCard(status: TrackingStatusState, permissions: PermissionSnapshot) {
     }
     val gradient = when {
         asleep -> listOf(Color(0xFF3B3F73), Color(0xFF6366F1))
+        status.running && status.paused -> listOf(Color(0xFF3B3F73), Color(0xFF7C4DE0))
         !status.running -> listOf(Color(0xFF6B6F86), Color(0xFF8A8EA6))
         status.lastOk == false -> AppTheme.colors.warningGradient
         else -> AppTheme.colors.heroGradient
@@ -730,7 +776,15 @@ fun StatusCard(status: TrackingStatusState, permissions: PermissionSnapshot) {
                 }
             }
         }
-        if (asleep) {
+        if (!asleep && status.running && status.paused) {
+            // Pause programmée par un parent (ex. la nuit) : on dit quand ça reprend.
+            Text(
+                (status.pauseUntil?.let { "Reprise à ${formatHourMinute(it)}. " } ?: "") +
+                    "Ta famille a programmé une pause : rien n'est envoyé. Le bouton SOS marche toujours.",
+                color = Color.White,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        } else if (asleep) {
             // Transparence : on dit clairement pourquoi rien ne part, et que le SOS reste possible.
             Text(
                 "Un parent a désactivé ce téléphone : il n'envoie plus rien (ni position, ni pas, ni alertes). " +
@@ -749,6 +803,20 @@ fun StatusCard(status: TrackingStatusState, permissions: PermissionSnapshot) {
             status.accuracy?.let { HeroChip(Icons.Default.GpsFixed, "± ${it.toInt()} m") }
             if (status.running && status.still) HeroChip(Icons.Default.Schedule, "toutes les 10 min")
             if (status.running && status.boosting) HeroChip(Icons.Default.MyLocation, "suivi rapproché")
+            // Économie d'énergie visible sur le téléphone lui-même (et sa raison) : la feuille verte
+            // côté parents n'apparaît qu'avec la position suivante.
+            // En veille dans un lieu connu : aucune mesure, Android prévient à la sortie.
+            status.parkedAt?.let { place -> if (status.running) HeroChip(Icons.Default.Home, "à $place · veille") }
+            if (status.running && status.eco) {
+                HeroChip(
+                    Icons.Default.Eco,
+                    when (status.ecoReason) {
+                        "wifi" -> "économie · Wi-Fi de la maison"
+                        "schedule" -> "économie · plage horaire"
+                        else -> "économie · batterie faible"
+                    },
+                )
+            }
         }
         if (status.queued > 0) {
             Text(if (status.queued == 1) "1 position gardée en attendant le réseau" else "${status.queued} positions gardées en attendant le réseau", color = Color.White, style = MaterialTheme.typography.bodySmall)

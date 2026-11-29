@@ -50,6 +50,8 @@ data class TrackingConfig(
      * parent pour toute la famille (attribut kwSaverBelow) ; 0 = jamais.
      */
     val saverBelow: Int = 0,
+    /** Plages horaires de suivi (JSON, voir TrackingSchedule), réglées par un parent ; "" = aucune. */
+    val schedule: String = "",
 ) {
     val canSeeParents: Boolean get() = apiUrl.isNotBlank() && viewerToken.isNotBlank()
 
@@ -132,6 +134,7 @@ class SettingsRepository(private val context: Context) {
         val CAD_MOVING = intPreferencesKey("cadence_moving_seconds")
         val CAD_STILL = intPreferencesKey("cadence_still_seconds")
         val SAVER_BELOW = intPreferencesKey("saver_below_percent")
+        val SCHEDULE = stringPreferencesKey("tracking_schedule")
     }
 
     val mode: Flow<AppMode> = context.dataStore.data.map { prefs ->
@@ -149,6 +152,7 @@ class SettingsRepository(private val context: Context) {
             movingSeconds = prefs[Keys.CAD_MOVING] ?: DEFAULT_MOVING_SECONDS,
             stillSeconds = prefs[Keys.CAD_STILL] ?: DEFAULT_STILL_SECONDS,
             saverBelow = prefs[Keys.SAVER_BELOW] ?: 0,
+            schedule = prefs[Keys.SCHEDULE].orEmpty(),
         )
     }
 
@@ -316,6 +320,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.CAD_MOVING] = config.movingSeconds
             prefs[Keys.CAD_STILL] = config.stillSeconds
             prefs[Keys.SAVER_BELOW] = config.saverBelow
+            prefs[Keys.SCHEDULE] = config.schedule
         }
     }
 

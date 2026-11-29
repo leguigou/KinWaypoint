@@ -51,7 +51,7 @@ import org.maplibre.geojson.LineString
 import org.maplibre.geojson.Point
 
 /** Fond de carte vectoriel OpenStreetMap (OpenFreeMap : gratuit, sans clé, sans compte). */
-private const val STYLE_URL = "https://tiles.openfreemap.org/styles/liberty"
+internal const val STYLE_URL = "https://tiles.openfreemap.org/styles/liberty"
 
 /** Secours si OpenFreeMap est injoignable : tuiles raster OpenStreetMap. */
 private const val FALLBACK_STYLE = """

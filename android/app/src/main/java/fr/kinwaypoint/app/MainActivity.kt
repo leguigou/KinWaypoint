@@ -126,9 +126,10 @@ class MainActivity : FragmentActivity() {
         }
 
         lifecycleScope.launch {
-            combine(repository.parent, repository.pushToken) { parent, token -> parent to token }
-                .collect { (parent, token) ->
-                    if (parent.isConnected && !token.isNullOrBlank()) {
+            combine(repository.parent, repository.pushToken, repository.mode) { parent, token, mode -> Triple(parent, token, mode) }
+                .collect { (parent, token, mode) ->
+                    // Seulement en mode parent : un téléphone d'enfant ne reçoit pas les alertes familiales.
+                    if (mode == fr.kinwaypoint.app.data.AppMode.PARENT && parent.isConnected && !token.isNullOrBlank()) {
                         runCatching {
                             withContext(Dispatchers.IO) {
                                 TraccarApi(parent.apiUrl).registerPushToken(parent.token, token)

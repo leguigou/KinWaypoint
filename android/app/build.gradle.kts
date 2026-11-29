@@ -22,8 +22,8 @@ android {
         applicationId = "fr.kinwaypoint.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 97
-        versionName = "0.47.2"
+        versionCode = 105
+        versionName = "0.51.0"
 
         buildConfigField("String", "FAMILY_HUB", "\"$familyHub\"")
 
@@ -109,6 +109,8 @@ dependencies {
     // de l'alerte ; les positions restent sur notre serveur.
     implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
     implementation("com.google.firebase:firebase-messaging")
+    // Localisation de Google : position « fusionnée » économe, sortie de lieu et activité (marche, voiture).
+    implementation("com.google.android.gms:play-services-location:21.3.0")
     debugImplementation("androidx.compose.ui:ui-tooling")
     testImplementation("junit:junit:4.13.2")
     // org.json réel pour les tests JVM (celui d'android.jar n'est qu'un bouchon).

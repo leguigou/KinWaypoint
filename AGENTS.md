@@ -292,7 +292,13 @@ demande pas de mise à jour. En cas de doute, mettre à jour.
     (pas de GPS), intervalles ≥ 15 min, accéléromètre coupé, pas ignorés sur le
     Wi-Fi. L'état part avec chaque position (`eco`, colonne `eco` de la
     `FixQueue` v5) et s'affiche par une feuille verte. Couleurs de batterie :
-    toujours `batteryColor()`.
+    toujours `batteryColor()`. Le mode voiture n'est déclenché que par une
+    mesure précise (≤ 50 m) : les positions réseau à l'arrêt « sautent » et
+    donnaient une fausse voiture à la maison, qui coupait l'économie. Le Wi-Fi
+    de box est aussi relu à la demande (`boxWifiNow`), et le niveau de batterie
+    est mis à jour AVANT de décider de l'économie d'une position. Raison
+    affichée côté téléphone (`TrackingStatus.ecoReason`) et état + règle dans
+    la fenêtre batterie côté parent.
 
 22. **SMS de secours** : chaque appli parent écrit son numéro (attribut
     `kwPhone` de son compte, `setOwnPhone`) dans l'attribut `kwSosPhones`
@@ -336,7 +342,106 @@ demande pas de mise à jour. En cas de doute, mettre à jour.
     chaque PUT complet pour ne pas s'écraser entre réglages), `syncPlaceLinks`.
     Si une lecture échoue (compte non administrateur…), on envoie tout comme
     avant : un lien déjà présent est sans effet. Ne jamais remettre un envoi
-    systématique par appareil × lieu × parent à chaque ouverture.
+    systématique par appareil × lieu × parent à chaque ouverture. La
+    signature commence par un numéro de version (`"synchro-2"`) : l'augmenter
+    quand la synchro fait une chose nouvelle, pour qu'elle reparte aussitôt.
+    **Ses propres arrivées / départs** : `excludeSelfFromPlaceAlerts` passe les
+    règles `geofenceEnter` / `geofenceExit` DE CE COMPTE (même créées à la main
+    sur le serveur) en `always = false`, liées à tous les autres membres sauf
+    son propre téléphone ; les autres parents gardent les leurs. La cloche
+    masque aussi ses propres arrivées / départs (`isOwnPlaceEvent`).
+
+28. **Notifications sur le téléphone d'un enfant : le strict minimum.**
+    Autorisées : la notification permanente du suivi (obligatoire, canal
+    `tracking_quiet` en IMPORTANCE_MIN — l'importance d'un canal existant ne
+    change plus, d'où un nouvel identifiant —, texte stable, redessinée
+    seulement si le texte change ; balayée, elle ne revient pas : drapeau
+    `dismissed`, réveils PING/RELOAD/CHECKIN sans `startForeground`, sauf SOS),
+    la mise à jour disponible, la sonnerie à distance (le temps de l'arrêter)
+    et l'écoute en direct (transparence, jamais masquée). Les alertes de la
+    famille (SOS, lieux, batterie…) sont réservées au mode parent : le jeton
+    Firebase n'est déclaré qu'en mode parent (`MainActivity`) et `PushService`
+    n'affiche rien hors mode parent. Ne pas ajouter d'autre notification côté
+    enfant (rappel, conseil, statut…) : l'afficher dans l'appli à la place.
+
+29. **Plages horaires de suivi** (`net/TrackingSchedule.kt`, testées par
+    `TrackingScheduleTest`) : attribut `kwSchedule` de l'appareil (JSON
+    `[{mode: pause|eco, days: [1..7], from, to}]`, minutes, fin ≤ début = passe
+    minuit), posé par `setSchedule` depuis la fiche du membre (`ScheduleSheet`,
+    suggestions Nuit / École, « appliquer aux autres enfants »), lu par
+    `RemoteActions` (`TrackingConfig.schedule`). Dans `TrackingService` :
+    PAUSE = aucune demande de position, capteur de mouvement coupé, positions
+    et mouvements ignorés, un signe de vie toutes les 45 min avec la DERNIÈRE
+    position connue (aucune mesure) pour éviter « pas de nouvelles » ; ECO =
+    économie forcée (`ecoSchedule`, raison « schedule »). La pause l'emporte.
+    Dérogations : actualisation / « bien là » 2 min, SOS 2 h
+    (`overridePause`). Vérification chaque minute (`startScheduleWatch`) et
+    alarme « même en veille » à la borne suivante (`scheduleBoundaryAlarm`,
+    ACTION_RELOAD). Côté parent : « En pause · reprise à 07:00 » au lieu de
+    « Hors ligne » (`Member.pausedUntil`) ; côté enfant : bandeau « Pause
+    programmée » (transparence).
+
+30. **État du téléphone remonté aux parents** : chaque envoi porte `appv`
+    (versionName), `appc` (versionCode) et `health` (« ok » ou codes joints par
+    « + » : `bg` position pas en « Toujours », `bat` optimisation batterie,
+    `notif` notifications coupées, `loc` localisation éteinte), calculés AU
+    MOMENT DE L'ENVOI (`phoneHealth()`, pas de colonne `FixQueue`). Côté
+    parent : `MemberPosition.health` / `appCode`, bandeau `PhoneHealthRow` sur
+    la carte du membre (détail + marche à suivre). Tout nouveau réglage
+    indispensable côté enfant s'ajoute aussi ici.
+31. **Ouverture instantanée** : `HomeCache` (fichiers privés `home_cache/<compte>`)
+    garde les réponses brutes `membersRaw` / `placesRaw` ; l'accueil les
+    affiche avant la réponse du serveur, avec leur heure (« Actualisé à »).
+32. **Envois groupés** (`flushSoon`) : hors alerte ou position demandée, au plus
+    un envoi par minute (`BATCH_MS`) ; un SOS, « bien là », la batterie faible et
+    une actualisation demandée partent tout de suite.
+
+33. **Localisation de Google** (`service/PlayLocation.kt`, dépendance
+    `play-services-location`) — toujours avec repli si Play Services manque :
+    - **Position fusionnée** (`registerFused`) : précise à la cadence du moment
+      en déplacement (+ légère chaque minute pour repérer la voiture), légère
+      (`BALANCED`) à l'arrêt et en économie. Échec → `useFused = false` et
+      retour définitif au GPS + réseau (`LocationManager`).
+    - **Veille dans un lieu connu** (`maybePark` à l'entrée en mode arrêt) :
+      Wi-Fi du lieu ou position bien dedans → géorepérage de SORTIE (rayon
+      max(rayon, 100 m) + 50 m, `PlaceExitReceiver` → `leftPlace`) et plus
+      aucune mesure ; pas, capteur de mouvement et marche ignorés. Contrôle
+      léger toutes les 30 min (`checkParked`, position réseau : hors du lieu →
+      réveil, sinon signe de vie avec la position d'arrêt). Réveil aussi par :
+      voiture reconnue, Wi-Fi du lieu perdu, actualisation demandée, « bien
+      là », SOS. Lieux gardés sur le téléphone par `RemoteActions` (6 h,
+      `PlayLocation.savePlaces`). Exige la position « Toujours ».
+    - **Activité** (`ActivityReceiver` → `onActivity`, autorisation « Activité
+      physique ») : voiture → `vehicleActivity` ; marche / course / vélo →
+      départ ; immobile → mode arrêt. Active, elle remplace l'accéléromètre
+      (`watchPhoneMotion` ne l'allume plus).
+    PendingIntent MUTABLES (Android 12+), récepteurs non exportés. À valider
+    sur de vrais téléphones (délais de sortie de zone variables : souvent
+    1 à 3 min, parfois plus).
+
+34. **Journal du téléphone** (`service/DiagLog.kt`, `ui/JournalScreen.kt`) :
+    300 derniers événements du suivi, fichier privé, JAMAIS envoyé, lisible
+    derrière le PIN (réglages enfant et parent). `TrackingService.note()` et
+    `RemoteActions.note()` écrivent à la fois dans le journal Android et ici.
+    Jamais de coordonnées, d'identifiant ni de jeton dans une note.
+35. **SOS vu / relance** (`service/SosAck.kt`) : « Voir » ou « J'ai vu » sur un
+    SOS côté parent → `ackSos` pose `kwSosAck` ({at, by}) sur l'appareil de
+    l'enfant + réveil ; l'enfant l'affiche (« Papa a vu ton alerte »). Sans
+    accusé 5 puis 10 min après le SOS (`startSosEscalation`) : SMS « RAPPEL »
+    et nouvelle alerte SOS au serveur. Seul un SOS met à jour
+    `sosDeliveredAt` (pas « bien là » ni la batterie faible).
+36. **« Bien là » en attente** : `checkInPending` / `checkInDeliveredAt`
+    (TrackingStatus), sans position connue il part avec la première mesure
+    (`checkInWaitingForFix`) ; affiché sous le bouton côté enfant.
+37. **Cartes hors ligne** (`ui/OfflineMaps.kt`) : région MapLibre par lieu
+    (~3 km, zooms 12 à 16, style OpenFreeMap `STYLE_URL`), métadonnées
+    `{"kw":1,"key":"id:lat:lon"}`, supprimée si le lieu disparaît ou bouge.
+    Appel sur le fil principal (accueil parent quand les lieux changent ;
+    accueil enfant avec les lieux gardés par `PlayLocation`). Pas d'IGN hors
+    ligne. Ne jamais télécharger en masse depuis tile.openstreetmap.org
+    (interdit par sa politique d'usage).
+    Le bandeau « téléphone mal réglé » signale aussi `act` (« Activité
+    physique » refusée).
 
 ## Git
 

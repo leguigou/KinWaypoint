@@ -198,6 +198,51 @@ Un serveur **Traccar** collecte, stocke et déclenche les alertes.
   famille (QR code récent), sinon il ne peut pas lire qu'il est désactivé.
   Cet accès (valable un an) est renouvelé automatiquement par l'appli d'un
   parent administrateur ; s'il expire, le check-up de l'enfant le signale.
+- **Journal du téléphone** (réglages, derrière le code PIN) : veille dans un
+  lieu, sortie, voiture, pause, envois en échec… jour par jour, gardé sur le
+  téléphone seulement, pour vérifier que tout se déclenche au bon moment.
+- **« Un parent a vu ton alerte »** : quand un parent ouvre ou acquitte un SOS,
+  le téléphone de l'enfant l'affiche. Sans réponse 5 puis 10 min après, le SOS
+  est relancé tout seul (SMS « RAPPEL » + nouvelle alerte).
+- **« Je suis bien là » sans réseau** : le message attend et part dès que
+  possible ; l'enfant voit « en attente » puis « reçu à 14:32 ».
+- **Cartes sans Internet** autour des lieux de la famille (environ 3 km
+  autour de chaque lieu), téléchargées une fois et gardées.
+- **Localisation plus économe (services de Google)** : position « fusionnée »
+  (Wi-Fi, antennes, GPS seulement si besoin) ; **veille dans un lieu connu**
+  (maison, école…) : plus aucune mesure tant qu'on y reste, Android prévient à
+  la sortie (contrôle léger toutes les 30 min par sécurité) ; « à pied / en
+  voiture / immobile » reconnus par le téléphone au lieu de l'accéléromètre.
+  Sans les services Google, l'ancien fonctionnement (GPS + réseau) reste.
+- **Téléphone mal réglé visible à distance** : la carte d'un enfant signale
+  « Position pas en « Toujours autoriser » », « Optimisation de la batterie
+  encore active », notifications coupées, localisation éteinte ou appli à
+  mettre à jour, avec la marche à suivre.
+- **Ouverture instantanée** de l'accueil : la dernière famille connue s'affiche
+  tout de suite (avec son heure), puis s'actualise.
+- **Envois groupés** : en déplacement, les positions partent par paquets au
+  plus une fois par minute (la puce réseau est très gourmande) ; SOS, « bien
+  là » et actualisation demandée partent toujours aussitôt.
+- **Plages horaires de suivi**, comme des réveils (Paramètres → Famille →
+  fiche du membre → Plages horaires) : jours + heures, en **pause** (la nuit :
+  GPS coupé, rien n'est envoyé, juste un signe de vie léger pour éviter
+  « pas de nouvelles ») ou en **économie** (heures d'école : position par le
+  réseau, envois espacés). Suggestions « Nuit » et « École », et application
+  aux autres enfants en un geste. Le SOS, « bien là » et l'actualisation
+  demandée par un parent marchent toujours. L'accueil parent affiche « En
+  pause · reprise à 07:00 », le téléphone de l'enfant « Pause programmée ».
+- **Pas de notification pour ses propres arrivées et départs** : chaque parent
+  n'est prévenu que des autres membres (les autres parents, eux, sont toujours
+  prévenus de ses arrivées s'ils ont l'alerte). Ses propres passages ne sont
+  pas non plus listés dans la cloche.
+- **Téléphone de l'enfant sans notifications inutiles** : seulement la
+  notification permanente du suivi (discrète : pas d'icône dans la barre
+  d'état, rangée avec les silencieuses, ne revient pas si on la balaie), la mise à jour disponible, la sonnerie lancée par un parent et
+  l'écoute en direct. Les alertes de la famille ne vont qu'aux parents.
+- **Économie d'énergie plus fiable** : plus de fausse détection « en voiture »
+  à la maison (qui empêchait l'économie) ; le téléphone affiche « économie ·
+  Wi-Fi de la maison » ou « · batterie faible », et la fenêtre batterie côté
+  parent dit si l'économie est active et quand elle s'applique.
 - **Synchro légère** : à l'ouverture de l'accueil, l'appli ne renvoie plus
   tous les réglages de la famille au serveur ; elle lit ce qui existe et
   n'envoie que ce qui manque, et seulement si la famille ou les lieux ont

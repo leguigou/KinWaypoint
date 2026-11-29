@@ -77,8 +77,10 @@ est créé à ce moment-là. Présentation générale et installation du serveur
   (`service/BootReceiver.kt`).
 - **Arrêt par Android ou par l'utilisateur** (volet « Applications actives »,
   appli balayée sur certaines surcouches) : `TrackingWatchdog` relance le suivi
-  sous 30 s à 15 min s'il est toujours activé. La notification balayée (Android
-  14+) revient aussitôt. Pour que la relance depuis l'arrière-plan soit permise,
+  sous 30 s à 15 min s'il est toujours activé. La notification du suivi est
+  discrète (canal d'importance minimale : pas d'icône dans la barre d'état,
+  rangée avec les notifications silencieuses) ; balayée (Android 14+), elle ne
+  revient plus d'elle-même, sauf pour un SOS ou au prochain démarrage. Pour que la relance depuis l'arrière-plan soit permise,
   il faut « Toujours autoriser » la localisation et retirer la restriction
   batterie. « Forcer l'arrêt » reste définitif jusqu'à la réouverture de l'appli.
 - **Hors connexion** : chaque position est d'abord écrite dans `FixQueue`, puis

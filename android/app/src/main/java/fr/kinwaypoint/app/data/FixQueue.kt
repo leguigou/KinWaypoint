@@ -163,6 +163,11 @@ class FixQueue private constructor(context: Context) :
         }
 
     @Synchronized
+    /** Une alerte de ce type attend-elle encore dans la file (ex. « general » = bien là) ? */
+    @Synchronized
+    fun hasPending(alarm: String): Boolean =
+        readableDatabase.rawQuery("SELECT 1 FROM fixes WHERE alarm = ? LIMIT 1", arrayOf(alarm)).use { it.moveToFirst() }
+
     fun hasPendingAlarm(): Boolean =
         readableDatabase.rawQuery("SELECT 1 FROM fixes WHERE LOWER(alarm) = 'sos' LIMIT 1", null).use { it.moveToFirst() }
 
