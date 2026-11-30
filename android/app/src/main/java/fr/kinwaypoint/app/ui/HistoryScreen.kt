@@ -24,6 +24,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -85,6 +87,18 @@ private sealed interface HistoryRow {
         val last: TracePoint = point,
     ) : HistoryRow {
         override val start get() = point.time
+    }
+
+    /** Arrivée dans un lieu ou départ (événement du serveur, comme dans la cloche). */
+    data class Zone(
+        override val memberId: Long,
+        override val point: TracePoint,
+        val enter: Boolean,
+        val placeName: String,
+        val placeIcon: String?,
+    ) : HistoryRow {
+        override val start get() = point.time
+        override val end get() = point.time
     }
 
     data class Trip(override val memberId: Long, val points: List<TracePoint>) : HistoryRow {
@@ -170,7 +184,11 @@ fun HistoryScreen(
     val zone = ZoneId.systemDefault()
     val today = LocalDate.now(zone)
     var day by remember { mutableStateOf(today) }
-    var focus by remember { mutableStateOf(initialFocus) } // null = tout le monde
+    // Une personne à la fois : celle de la fiche affichée sur la carte, sinon le premier enfant.
+    var focus by remember {
+        mutableStateOf(initialFocus ?: members.firstOrNull { it.id != ownDeviceId }?.id ?: members.firstOrNull()?.id)
+    }
+    var zoneEvents by remember { mutableStateOf<List<fr.kinwaypoint.app.net.FamilyEvent>>(emptyList()) }
     var traces by remember { mutableStateOf<Map<Long, List<TracePoint>>>(emptyMap()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -191,6 +209,10 @@ fun HistoryScreen(
                 runCatching { members.associate { m -> m.id to api.positions(token, m.id, from, to) } }
             }
             result.onSuccess { traces = it; error = null }.onFailure { error = friendlyError(it, "Historique indisponible") }
+            // Arrivées et départs des lieux du jour (mêmes événements que la cloche).
+            withContext(Dispatchers.IO) {
+                runCatching { api.events(token, members.map { it.id }, from, to).filter { it.type == "geofenceEnter" || it.type == "geofenceExit" } }
+            }.onSuccess { zoneEvents = it }
             loading = false
             if (day != today) break
             delay(60_000)
@@ -198,8 +220,20 @@ fun HistoryScreen(
     }
 
     val visible = if (focus == null) traces else traces.filterKeys { it == focus }
-    val rows = remember(visible) {
-        visible.flatMap { (id, points) -> buildRows(id, points) }.sortedByDescending { it.start }
+    val rows = remember(visible, zoneEvents, places) {
+        val zones = zoneEvents.filter { e -> visible.containsKey(e.deviceId) }.mapNotNull { e ->
+            val place = places.firstOrNull { it.id == e.placeId }
+            // Point sur la carte : le lieu, sinon la position la plus proche dans le temps.
+            val near = visible[e.deviceId]?.minByOrNull { kotlin.math.abs(it.time - e.time) }
+            val point = when {
+                place != null -> near?.copy(latitude = place.latitude, longitude = place.longitude, time = e.time)
+                    ?: TracePoint(latitude = place.latitude, longitude = place.longitude, time = e.time, speedKmh = 0.0, accuracy = 0.0, battery = null)
+                near != null -> near.copy(time = e.time)
+                else -> return@mapNotNull null
+            }
+            HistoryRow.Zone(e.deviceId, point, e.type == "geofenceEnter", place?.name ?: "un lieu", place?.icon)
+        }
+        (visible.flatMap { (id, points) -> buildRows(id, points) } + zones).sortedByDescending { it.start }
     }
 
     // Rejouer la journée d'une personne : curseur horaire, lecture automatique.
@@ -289,7 +323,6 @@ fun HistoryScreen(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                FilterChip(selected = focus == null, onClick = { focus = null; highlighted = null }, label = { Text("Tout le monde") })
                 members.forEach { m ->
                     FilterChip(
                         selected = focus == m.id,
@@ -373,7 +406,7 @@ fun HistoryScreen(
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 40.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
-                        items(rows, key = { "${it.memberId}-${it.start}-${it is HistoryRow.Stop}" }) { row ->
+                        items(rows, key = { "${it.memberId}-${it.start}-${it::class.simpleName}-${(it as? HistoryRow.Zone)?.enter}" }) { row ->
                             val member = members.firstOrNull { it.id == row.memberId }
                             TimelineRow(
                                 row = row,
@@ -435,9 +468,23 @@ private fun TimelineRow(
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Box(Modifier.width(2.dp).height(6.dp).background(color.copy(alpha = 0.4f)))
             Box(
-                Modifier.size(if (row is HistoryRow.Stop) 26.dp else 12.dp).clip(CircleShape).background(color),
+                Modifier.size(
+                    when (row) {
+                        is HistoryRow.Stop -> 26.dp
+                        is HistoryRow.Zone -> 20.dp
+                        else -> 12.dp
+                    },
+                ).clip(CircleShape).background(if (row is HistoryRow.Zone) color.copy(alpha = 0.18f) else color),
                 contentAlignment = Alignment.Center,
             ) {
+                if (row is HistoryRow.Zone) {
+                    Icon(
+                        if (row.enter) Icons.AutoMirrored.Filled.Login else Icons.AutoMirrored.Filled.Logout,
+                        contentDescription = null,
+                        tint = color,
+                        modifier = Modifier.size(13.dp),
+                    )
+                }
                 if (row is HistoryRow.Stop) {
                     if (place != null) Text(placeEmoji(place.icon), style = MaterialTheme.typography.labelSmall)
                     else Icon(Icons.Default.Pause, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
@@ -452,6 +499,14 @@ private fun TimelineRow(
                     val minutes = (row.end - row.start) / 60_000
                     Text("$who${place?.name ?: "Arrêt"}", style = MaterialTheme.typography.titleSmall)
                     Text("${hhmm(row.start)} → ${hhmm(row.end)} · ${durationLabel(minutes)}", style = MaterialTheme.typography.bodySmall, color = Muted)
+                }
+                is HistoryRow.Zone -> {
+                    val emoji = row.placeIcon?.let { placeEmoji(it) + " " }.orEmpty()
+                    Text(
+                        "$who${if (row.enter) "Arrivée à" else "Départ de"} $emoji${row.placeName}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                    )
                 }
                 is HistoryRow.Trip -> {
                     val (emoji, mode) = tripMode(row.averageKmh)

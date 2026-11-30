@@ -727,7 +727,7 @@ fun ParentHomeScreen(
             },
             traces = todayTraces,
             ownDeviceId = ownDeviceId,
-            onOpenHistory = { historyFocus = null; historyOpen = true },
+            onOpenHistory = { id -> historyFocus = id; historyOpen = true },
             members = shownMembers,
             photos = photos,
             focusId = mapFocus,
