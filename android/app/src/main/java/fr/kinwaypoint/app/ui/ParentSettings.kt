@@ -912,8 +912,8 @@ fun ParentSettingsScreen(
                         "Plages horaires",
                         when (m.schedule.size) {
                             0 -> "Aucune · suivi normal toute la journée"
-                            1 -> m.schedule.first().let { (if (it.mode == fr.kinwaypoint.app.net.SlotMode.PAUSE) "Pause " else "Économie ") + it.label() }
-                            else -> "${m.schedule.size} plages (pause, économie)"
+                            1 -> m.schedule.first().let { it.mode.title() + " " + it.label() }
+                            else -> "${m.schedule.size} plages horaires"
                         },
                     ) {
                         memberSheetFor = null; scheduleFor = m

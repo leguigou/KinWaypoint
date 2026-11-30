@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Eco
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -61,15 +62,29 @@ import fr.kinwaypoint.app.net.TrackingSlot
 /** Suggestions prêtes à l'emploi, comme les réveils d'un téléphone. */
 private val NightPreset = TrackingSlot((1..7).toSet(), 22 * 60, 7 * 60, SlotMode.PAUSE)
 private val SchoolPreset = TrackingSlot((1..5).toSet(), 8 * 60 + 30, 16 * 60 + 30, SlotMode.ECO)
+/** Pause de midi : l'enfant peut sortir de l'école, on regarde plus souvent. */
+private val LunchPreset = TrackingSlot((1..5).toSet(), 12 * 60, 14 * 60, SlotMode.ACTIVE)
 
 /** « tous les jours 22:00–07:00 » (même libellé que les horaires des lieux). */
 fun TrackingSlot.label(): String = PlaceSchedule(days, fromMinutes, toMinutes).label()
 
 /** Couleur et icône d'un mode : violet lune pour la pause, vert feuille pour l'économie. */
 @Composable
-private fun SlotMode.tint(): Color = if (this == SlotMode.PAUSE) AppTheme.colors.listen else EcoGreen
-private fun SlotMode.icon() = if (this == SlotMode.PAUSE) Icons.Default.Bedtime else Icons.Default.Eco
-private fun SlotMode.title() = if (this == SlotMode.PAUSE) "Pause" else "Économie"
+private fun SlotMode.tint(): Color = when (this) {
+    SlotMode.PAUSE -> AppTheme.colors.listen
+    SlotMode.ECO -> EcoGreen
+    SlotMode.ACTIVE -> AppTheme.colors.warningStrong
+}
+private fun SlotMode.icon() = when (this) {
+    SlotMode.PAUSE -> Icons.Default.Bedtime
+    SlotMode.ECO -> Icons.Default.Eco
+    SlotMode.ACTIVE -> Icons.Default.Visibility
+}
+fun SlotMode.title() = when (this) {
+    SlotMode.PAUSE -> "Pause"
+    SlotMode.ECO -> "Économie"
+    SlotMode.ACTIVE -> "Vigilance"
+}
 
 /**
  * Plages horaires d'un membre : la nuit en pause, les heures d'école en économie…
@@ -116,7 +131,8 @@ fun ScheduleSheet(
                 }
             }
             Text(
-                "Comme des réveils : la nuit en pause (GPS coupé, rien n'est envoyé), les heures d'école en économie. " +
+                "Comme des réveils : la nuit en pause (GPS coupé, rien n'est envoyé), les heures d'école en économie, " +
+                    "la pause de midi en vigilance (suivi renforcé). " +
                     "Le reste du temps, suivi normal. Le SOS, « bien là » et ton actualisation marchent toujours.",
                 style = MaterialTheme.typography.bodySmall,
                 color = Muted,
@@ -149,7 +165,11 @@ fun ScheduleSheet(
                     }
                 }
                 // Suggestions (seulement celles pas encore ajoutées).
-                val suggestions = listOf("🌙 Nuit · 22:00 → 07:00" to NightPreset, "🏫 École · lun–ven 08:30 → 16:30" to SchoolPreset)
+                val suggestions = listOf(
+                    "🌙 Nuit · 22:00 → 07:00" to NightPreset,
+                    "🏫 École · lun–ven 08:30 → 16:30" to SchoolPreset,
+                    "👀 Midi · lun–ven 12:00 → 14:00" to LunchPreset,
+                )
                     .filter { (_, preset) -> preset !in slots }
                 if (suggestions.isNotEmpty()) {
                     Text("Suggestions", style = MaterialTheme.typography.labelLarge, color = Muted)
@@ -202,10 +222,11 @@ fun ScheduleSheet(
                         }
                     }
                     Text(
-                        if (mode == SlotMode.PAUSE) {
-                            "GPS coupé, rien n'est envoyé (un simple signe de vie de temps en temps, pour ne pas t'alerter « pas de nouvelles »)."
-                        } else {
-                            "Position par le réseau seulement, envoyée environ toutes les 30 min : la batterie dure beaucoup plus longtemps."
+                        when (mode) {
+                            SlotMode.PAUSE -> "GPS coupé, rien n'est envoyé (un simple signe de vie de temps en temps, pour ne pas t'alerter « pas de nouvelles »)."
+                            SlotMode.ECO -> "Position par le réseau seulement, envoyée environ toutes les 30 min : la batterie dure beaucoup plus longtemps."
+                            SlotMode.ACTIVE -> "Suivi renforcé (ex. pause de midi) : une position par minute à pied, 5 min au plus à l'arrêt, " +
+                                "pas de veille à l'école. Elle passe avant une plage Économie."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = Muted,

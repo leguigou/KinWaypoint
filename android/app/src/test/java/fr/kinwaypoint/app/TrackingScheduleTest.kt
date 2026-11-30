@@ -45,6 +45,15 @@ class TrackingScheduleTest {
     }
 
     @Test
+    fun lunchVigilanceBeatsSchoolEco() {
+        // Midi en vigilance (lun-ven 12 h - 14 h) perce l'École en économie ; la pause reste prioritaire.
+        val lunch = TrackingSlot((1..5).toSet(), 12 * 60, 14 * 60, SlotMode.ACTIVE)
+        assertEquals(SlotMode.ACTIVE, TrackingSchedule.modeAt(listOf(school, lunch), 2, 12 * 60 + 30))
+        assertEquals(SlotMode.ECO, TrackingSchedule.modeAt(listOf(school, lunch), 2, 14 * 60 + 30))
+        assertEquals(SlotMode.PAUSE, TrackingSchedule.modeAt(listOf(lunch, TrackingSlot((1..7).toSet(), 0, 0, SlotMode.PAUSE)), 2, 13 * 60))
+    }
+
+    @Test
     fun nextChange() {
         // Lundi 6 h 50 en pause : reprise dans 10 min ; mardi 21 h : pause dans 60 min.
         assertEquals(10, TrackingSchedule.minutesUntilChange(listOf(night), 1, 6 * 60 + 50))

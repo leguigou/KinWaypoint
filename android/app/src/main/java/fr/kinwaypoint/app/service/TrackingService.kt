@@ -413,7 +413,8 @@ class TrackingService : Service(), LocationListener {
      */
     @SuppressLint("MissingPermission")
     private fun maybePark() {
-        if (parkedAt != null || paused || !still || !PlayLocation.canUseGeofences(this)) return
+        // Plage « Vigilance » : pas de veille dans le lieu (une sortie doit se voir tout de suite).
+        if (parkedAt != null || paused || watchful || !still || !PlayLocation.canUseGeofences(this)) return
         val here = best ?: lastQueuedLocation ?: return
         val ssid = readWifiName()
         val place = PlayLocation.knownPlaces(this).firstOrNull { p ->
@@ -538,6 +539,7 @@ class TrackingService : Service(), LocationListener {
     @Volatile private var pauseOverrideUntil = 0L
     private var scheduleJob: Job? = null
     private var pausedApplied = false
+    private var watchfulApplied = false
 
     private fun scheduleMode(): fr.kinwaypoint.app.net.SlotMode? {
         if (slots.isEmpty()) return null
@@ -564,6 +566,15 @@ class TrackingService : Service(), LocationListener {
         val minutes = java.time.LocalDateTime.now().let { fr.kinwaypoint.app.net.TrackingSchedule.minutesUntilChange(slots, it.dayOfWeek.value, it.hour * 60 + it.minute) }
         TrackingStatus.update {
             it.copy(paused = now, pauseUntil = if (now && minutes != null) System.currentTimeMillis() + minutes * 60_000L else null)
+        }
+        // Début de vigilance : réveil de la veille dans le lieu et cadence resserrée.
+        val vigilant = watchful
+        if (vigilant != watchfulApplied) {
+            watchfulApplied = vigilant
+            note(if (vigilant) "plage vigilance : suivi renforcé" else "fin de la plage vigilance")
+            TrackingStatus.update { it.copy(watchful = vigilant) }
+            if (vigilant) unpark("plage vigilance")
+            if (started) registerLocation()
         }
         if (now != pausedApplied) {
             pausedApplied = now
@@ -640,7 +651,20 @@ class TrackingService : Service(), LocationListener {
         if (started) registerLocation()
     }
 
+    /** Plage « Vigilance » (ex. 12 h - 14 h) : position chaque minute à pied, 5 min au plus à l'arrêt. */
+    private val watchful: Boolean get() = scheduleMode() == fr.kinwaypoint.app.net.SlotMode.ACTIVE
+
     private val currentIntervalMs: Long
+        get() = baseIntervalMs.let { base ->
+            when {
+                !watchful -> base
+                inVehicle -> base
+                still -> minOf(base, 5 * 60_000L)
+                else -> minOf(base, 60_000L)
+            }
+        }
+
+    private val baseIntervalMs: Long
         get() {
             val now = SystemClock.elapsedRealtime()
             // Économie : intervalles nettement allongés (le GPS est déjà remplacé par le réseau).

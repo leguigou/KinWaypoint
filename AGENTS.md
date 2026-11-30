@@ -376,7 +376,11 @@ demande pas de mise à jour. En cas de doute, mettre à jour.
     PAUSE = aucune demande de position, capteur de mouvement coupé, positions
     et mouvements ignorés, un signe de vie toutes les 45 min avec la DERNIÈRE
     position connue (aucune mesure) pour éviter « pas de nouvelles » ; ECO =
-    économie forcée (`ecoSchedule`, raison « schedule »). La pause l'emporte.
+    économie forcée (`ecoSchedule`, raison « schedule »). ACTIVE « Vigilance »
+    (ex. midi 12 h - 14 h) = pas de veille dans un lieu (`maybePark` refuse,
+    `unpark` au début), cadence plafonnée à 1 min à pied / 5 min à l'arrêt
+    (`currentIntervalMs` autour de `baseIntervalMs`). Priorité : pause >
+    vigilance > économie.
     Dérogations : actualisation / « bien là » 2 min, SOS 2 h
     (`overridePause`). Vérification chaque minute (`startScheduleWatch`) et
     alarme « même en veille » à la borne suivante (`scheduleBoundaryAlarm`,
