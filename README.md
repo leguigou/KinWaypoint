@@ -26,6 +26,8 @@ Un serveur **Traccar** collecte, stocke et déclenche les alertes.
 
 ### Carte et suivi
 - **Sens du trajet** : petites flèches blanches le long du tracé.
+- **Historique par personne** (celle de la fiche affichée sur la carte, ou le
+  premier enfant), avec les **arrivées et départs des lieux** dans la chronologie.
 - **Tracés** : bouton en haut de la carte pour afficher ou masquer le tracé
   du jour (rempli de couleur quand il est affiché) ; choix mémorisé.
 - **Vue satellite** : bouton plan / satellite en haut à droite de la carte,

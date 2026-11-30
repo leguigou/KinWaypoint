@@ -133,7 +133,8 @@ fun FamilyMapScreen(
     onBack: () -> Unit,
     traces: Map<Long, List<TracePoint>> = emptyMap(),
     ownDeviceId: Long = 0L,
-    onOpenHistory: (() -> Unit)? = null,
+    /** Historique, ouvert sur la personne de la fiche affichée (id d'appareil). */
+    onOpenHistory: ((Long?) -> Unit)? = null,
     /** Demander la position d'un membre tout de suite (bouton actualiser). Null : pas de bouton. */
     onLocate: ((Long) -> Unit)? = null,
     title: String = "Ma famille",
@@ -393,7 +394,9 @@ fun FamilyMapScreen(
                 )
             }
             if (onOpenHistory != null) {
-                RoundIconButton(Icons.Default.History, "Historique", onClick = onOpenHistory)
+                RoundIconButton(Icons.Default.History, "Historique", onClick = {
+                    onOpenHistory(if (selectedId == ME_ID) ownDeviceId.takeIf { it != 0L } else selectedId)
+                })
             }
             if (me == null) {
                 RoundIconButton(Icons.Default.MyLocation, "Afficher ma position", onClick = actions.requestLocation)
