@@ -83,6 +83,31 @@ internal fun KinMapState.toggleSatellite(context: android.content.Context) {
 
 internal const val FAMILY_SOURCE = "family"
 internal const val TRACE_SOURCE = "traces"
+private const val TRACE_ARROW = "trace-arrow"
+
+/**
+ * Chevron blanc « > » (vers la droite = sens de la ligne pour une icône posée le long
+ * d'un tracé), petit et fin pour tenir dans l'épaisseur du trait.
+ */
+private fun traceArrow(): Bitmap {
+    val d = android.content.res.Resources.getSystem().displayMetrics.density
+    val size = (14 * d).toInt().coerceAtLeast(14)
+    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+        style = android.graphics.Paint.Style.STROKE
+        strokeWidth = 2.2f * d
+        strokeCap = android.graphics.Paint.Cap.ROUND
+        strokeJoin = android.graphics.Paint.Join.ROUND
+    }
+    val path = android.graphics.Path().apply {
+        moveTo(size * 0.32f, size * 0.22f)
+        lineTo(size * 0.68f, size * 0.5f)
+        lineTo(size * 0.32f, size * 0.78f)
+    }
+    android.graphics.Canvas(bitmap).drawPath(path, paint)
+    return bitmap
+}
 internal const val HIGHLIGHT_SOURCE = "highlight"
 /** Trajet choisi dans l'historique, dessiné en gras par-dessus les tracés. */
 internal const val TRIP_SOURCE = "selected-trip"
@@ -260,6 +285,22 @@ private fun prepareLayers(style: Style): Style {
             PropertyFactory.lineWidth(4.5f),
             PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
             PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+        ),
+    )
+
+    // Petites flèches blanches le long du tracé : sens du trajet (posées dans l'ordre des
+    // points, donc du plus ancien au plus récent), tournées avec la ligne.
+    style.addImage(TRACE_ARROW, traceArrow())
+    style.addLayer(
+        SymbolLayer("traces-arrows", TRACE_SOURCE).withProperties(
+            PropertyFactory.symbolPlacement(Property.SYMBOL_PLACEMENT_LINE),
+            PropertyFactory.symbolSpacing(70f),
+            PropertyFactory.iconImage(TRACE_ARROW),
+            PropertyFactory.iconSize(0.9f),
+            PropertyFactory.iconAllowOverlap(true),
+            PropertyFactory.iconIgnorePlacement(true),
+            PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
+            PropertyFactory.iconKeepUpright(false),
         ),
     )
 

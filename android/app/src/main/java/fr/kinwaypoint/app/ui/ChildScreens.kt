@@ -807,6 +807,7 @@ fun StatusCard(status: TrackingStatusState, permissions: PermissionSnapshot) {
             // côté parents n'apparaît qu'avec la position suivante.
             // En veille dans un lieu connu : aucune mesure, Android prévient à la sortie.
             status.parkedAt?.let { place -> if (status.running) HeroChip(Icons.Default.Home, "à $place · veille") }
+            if (status.running && status.watchful) HeroChip(Icons.Default.MyLocation, "suivi renforcé (plage horaire)")
             if (status.running && status.eco) {
                 HeroChip(
                     Icons.Default.Eco,

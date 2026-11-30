@@ -25,6 +25,7 @@ Un serveur **Traccar** collecte, stocke et déclenche les alertes.
 ## Fonctionnalités
 
 ### Carte et suivi
+- **Sens du trajet** : petites flèches blanches le long du tracé.
 - **Tracés** : bouton en haut de la carte pour afficher ou masquer le tracé
   du jour (rempli de couleur quand il est affiché) ; choix mémorisé.
 - **Vue satellite** : bouton plan / satellite en haut à droite de la carte,
@@ -227,7 +228,9 @@ Un serveur **Traccar** collecte, stocke et déclenche les alertes.
   fiche du membre → Plages horaires) : jours + heures, en **pause** (la nuit :
   GPS coupé, rien n'est envoyé, juste un signe de vie léger pour éviter
   « pas de nouvelles ») ou en **économie** (heures d'école : position par le
-  réseau, envois espacés). Suggestions « Nuit » et « École », et application
+  réseau, envois espacés) ou en **vigilance** (pause de midi : une position par
+  minute à pied, pas de veille à l'école ; elle passe avant l'économie).
+  Suggestions « Nuit », « École » et « Midi », et application
   aux autres enfants en un geste. Le SOS, « bien là » et l'actualisation
   demandée par un parent marchent toujours. L'accueil parent affiche « En
   pause · reprise à 07:00 », le téléphone de l'enfant « Pause programmée ».

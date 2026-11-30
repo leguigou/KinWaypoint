@@ -12,12 +12,16 @@ import org.json.JSONObject
  *   pas « pas de nouvelles ». SOS, « bien là » et actualisation demandée par un
  *   parent marchent toujours.
  * - ECO (ex. heures d'école) : économie d'énergie forcée (réseau seul, envois espacés).
+ * - ACTIVE « Vigilance » (ex. pause de midi, sortie d'école) : suivi renforcé, pas de
+ *   veille dans un lieu, une position par minute à pied, 5 min au plus à l'arrêt.
  *
- * En dehors des plages : suivi normal. Si deux plages se chevauchent, la pause l'emporte.
+ * En dehors des plages : suivi normal. Chevauchement : pause > vigilance > économie
+ * (une plage Midi en vigilance perce la plage École en économie).
  */
 enum class SlotMode(val key: String) {
     PAUSE("pause"),
     ECO("eco"),
+    ACTIVE("active"),
     ;
 
     companion object {
@@ -67,11 +71,12 @@ object TrackingSchedule {
         }
     }.toString()
 
-    /** Mode en cours (null = suivi normal). La pause l'emporte sur l'économie. */
+    /** Mode en cours (null = suivi normal). Pause > vigilance > économie. */
     fun modeAt(slots: List<TrackingSlot>, day: Int, minute: Int): SlotMode? {
         val active = slots.filter { it.activeAt(day, minute) }.map { it.mode }
         return when {
             SlotMode.PAUSE in active -> SlotMode.PAUSE
+            SlotMode.ACTIVE in active -> SlotMode.ACTIVE
             SlotMode.ECO in active -> SlotMode.ECO
             else -> null
         }
