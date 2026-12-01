@@ -104,5 +104,7 @@ l'index : le disque fait foi, l'index JSON n'est qu'un complément.
 ## Limites
 
 - 200 Mo maximum par fichier
-- pas de suppression depuis l'interface : retirer le fichier du volume et son
-  entrée de `/data/apk.json`
+- rétention automatique : les `KW_APK_KEEP` APK les plus récents sont gardés
+  (4 en production), les plus anciens sont supprimés du volume et de
+  `/data/apk.json` — à chaque dépôt, toutes les heures et au démarrage. Le
+  fichier servi par `latest.apk` n'est jamais supprimé.

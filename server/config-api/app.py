@@ -53,6 +53,8 @@ APK_BASE_URL = os.environ.get("KW_APK_BASE_URL", "").rstrip("/")
 # Fail-closed (main) : sans KW_APK_CODE, la page web du dépôt reste fermée. Les
 # téléphones ne sont pas concernés (latest.json et les APK restent publics).
 APK_CODE = os.environ.get("KW_APK_CODE", "").strip()
+# Nombre d'APK conservés (0 = pas de limite). Le dernier servi reste toujours.
+APK_KEEP = int(os.environ.get("KW_APK_KEEP", "0") or 0)
 # Adresses du serveur Traccar, données à l'appli pour qu'on n'ait plus qu'un
 # e-mail et un mot de passe à saisir (route publique /apk/server.json).
 TRACCAR_API_URL = os.environ.get("KW_TRACCAR_API_URL", "").rstrip("/")
@@ -384,6 +386,39 @@ def latest_apk():
         if best is None or int(code) > best[0]:
             best = (int(code), name, item)
     return best
+
+
+def prune_apks():
+    """Ne garde que les APK_KEEP plus récents ; jamais celui de latest.apk."""
+    if APK_KEEP <= 0 or not os.path.isdir(APK_DIR):
+        return
+    items = load_apks()
+    if len(items) <= APK_KEEP:
+        return
+    best = latest_apk()
+    protected = best[2].get("file") if best else None
+    removed = []
+    for it in items[APK_KEEP:]:
+        name = it.get("file", "")
+        if not name or name == protected:
+            continue
+        try:
+            os.unlink(os.path.join(APK_DIR, name))
+            removed.append(name)
+        except OSError:
+            pass
+    if not removed:
+        return
+    with LOCK:
+        try:
+            with open(APK_INDEX, encoding="utf-8") as f:
+                meta = json.load(f)
+        except (OSError, ValueError):
+            meta = {}
+        for name in removed:
+            meta.pop(name, None)
+        save_json(APK_INDEX, meta)
+    print(f"{len(removed)} ancien(s) APK supprime(s), {APK_KEEP} conserve(s)", flush=True)
 
 
 def render_login(error=""):
@@ -986,6 +1021,7 @@ class Handler(BaseHTTPRequestHandler):
             save_json(APK_INDEX, meta)
 
         self.log_message(f"apk depose: {name} ({length} o)")
+        prune_apks()
         self.reply(201, {"ok": True, "file": name, "url": f"{apk_base(self)}/apk/{name}", "sha256": entry["sha256"]})
 
 
@@ -997,6 +1033,7 @@ def janitor():
                 save(load())
             with INVITE_LOCK:
                 save_invites(load_invites())
+            prune_apks()
         except Exception as error:  # le ménage ne doit jamais arrêter le service
             print(f"menage impossible : {error}", flush=True)
         time.sleep(3600)
@@ -1014,10 +1051,12 @@ def preflight():
     for name, value, impact in checks:
         mark = "OK     " if value else "MANQUE "
         print(f"  {mark} {name:<24} {'' if value else '-> ' + impact}", flush=True)
+    print(f"  retention APK : {APK_KEEP or 'illimitee'}", flush=True)
 
 
 if __name__ == "__main__":
     print(f"KinWaypoint sur :{PORT} | base={BASE_URL or '(déduite des requêtes)'} | data={DATA_DIR}", flush=True)
     preflight()
+    prune_apks()
     threading.Thread(target=janitor, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
