@@ -1143,7 +1143,7 @@ private fun MemberCard(
                     )
                     if (isMe) Text("Moi", style = MaterialTheme.typography.bodyMedium, color = Muted)
                 }
-                MemberStatusLine(member.online, position?.fixTime, pausedUntil = member.pausedUntil())
+                MemberStatusLine(member.online, position?.measuredAt, pausedUntil = member.pausedUntil())
             }
             IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Default.MoreVert, contentDescription = "Actions pour ${member.name}", tint = Muted)
@@ -1479,7 +1479,7 @@ private fun MemberActionsSheet(
                 Column(Modifier.weight(1f)) {
                     Text(if (isMe) "${member.name} (moi)" else member.name, style = MaterialTheme.typography.titleLarge)
                     Text(
-                        member.position?.let { "Vu ${relativeTime(it.fixTime)}" } ?: "Aucune position reçue",
+                        member.position?.let { "Vu ${relativeTime(it.measuredAt)}" } ?: "Aucune position reçue",
                         style = MaterialTheme.typography.bodySmall,
                         color = Muted,
                     )

@@ -400,6 +400,13 @@ demande pas de mise à jour. En cas de doute, mettre à jour.
     parent : `MemberPosition.health` / `appCode`, bandeau `PhoneHealthRow` sur
     la carte du membre (détail + marche à suivre). Tout nouveau réglage
     indispensable côté enfant s'ajoute aussi ici.
+    **Localisation éteinte** (interrupteur Android : plus AUCUNE position, Google
+    compris) : `locationOffBeat` (boucle de `startScheduleWatch`, hors pause)
+    envoie toutes les 15 min la dernière position connue (mémoire, Android, ou
+    préférences `last_fix`) horodatée maintenant avec son âge réel (`fixAge`),
+    pour que batterie, pas et `health` « loc » arrivent. Côté parent, l'âge
+    affiché d'une position passe TOUJOURS par `MemberPosition.measuredAt`
+    (heure de la mesure), jamais `fixTime` (heure d'envoi : sert aux pas).
 31. **Ouverture instantanée** : `HomeCache` (fichiers privés `home_cache/<compte>`)
     garde les réponses brutes `membersRaw` / `placesRaw` ; l'accueil les
     affiche avant la réponse du serveur, avec leur heure (« Actualisé à »).

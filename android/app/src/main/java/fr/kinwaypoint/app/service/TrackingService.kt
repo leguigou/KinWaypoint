@@ -87,6 +87,8 @@ class TrackingService : Service(), LocationListener {
         private const val EXTRA_ENTER = "enter"
         /** En veille dans un lieu connu : un contrôle léger (réseau) toutes les 30 min. */
         private const val PARK_CHECK_MS = 30 * 60 * 1000L
+        /** Localisation du téléphone éteinte : un signe de vie toutes les 15 min (batterie, pas, état). */
+        private const val LOCATION_OFF_BEAT_MS = 15 * 60 * 1000L
         /** Notification balayée par l'utilisateur : on la laisse disparaître (plus de réaffichage). */
         const val ACTION_RESHOW = "fr.kinwaypoint.app.action.RESHOW"
         // Nouveau canal « discret » : l'importance d'un canal existant ne peut plus être
@@ -623,6 +625,7 @@ class TrackingService : Service(), LocationListener {
                     if (paused && SystemClock.elapsedRealtime() - lastQueuedElapsed > HEARTBEAT_MS) {
                         lastKnownLocation()?.let { enqueue(it, alarm = null) }
                     }
+                    if (!paused) locationOffBeat()
                     if (!paused && parkedAt != null && SystemClock.elapsedRealtime() - lastParkCheckElapsed >= PARK_CHECK_MS) {
                         checkParked()
                     }
@@ -631,6 +634,46 @@ class TrackingService : Service(), LocationListener {
             }
         }
     }
+    private var locationOffNoted = false
+
+    /**
+     * Interrupteur « Localisation » du téléphone éteint : plus AUCUNE position (GPS,
+     * réseau et Google compris), donc plus rien ne partait, ni batterie ni pas, et la
+     * carte des parents restait figée sur « Hors ligne ». Toutes les 15 min, on envoie
+     * la dernière position connue horodatée maintenant, avec son âge réel (fixAge) :
+     * la batterie, les pas et l'état du téléphone (health « loc ») arrivent, et l'appli
+     * parent affiche l'âge réel de la position et le bandeau « Localisation éteinte ».
+     */
+    private fun locationOffBeat() {
+        val off = !androidx.core.location.LocationManagerCompat.isLocationEnabled(locationManager)
+        if (off != locationOffNoted) {
+            locationOffNoted = off
+            note(if (off) "localisation du téléphone éteinte" else "localisation du téléphone rallumée")
+        }
+        if (!off || SystemClock.elapsedRealtime() - lastQueuedElapsed < LOCATION_OFF_BEAT_MS) return
+        val known = listOfNotNull(lastQueuedLocation, best, lastKnownLocation(), savedLocation()).maxByOrNull { it.time }
+        if (known == null) {
+            note("localisation éteinte et aucune position connue : rien à envoyer")
+            lastQueuedElapsed = SystemClock.elapsedRealtime() // pas de note chaque minute
+            return
+        }
+        note("signe de vie (localisation éteinte)")
+        enqueue(known, alarm = null, sosNow = System.currentTimeMillis())
+    }
+
+    /** Dernière position envoyée, gardée sur le téléphone (Android n'en rend plus quand la localisation est éteinte). */
+    private val lastPrefs by lazy { getSharedPreferences("last_fix", Context.MODE_PRIVATE) }
+
+    private fun savedLocation(): Location? {
+        val time = lastPrefs.getLong("time", 0L).takeIf { it > 0 } ?: return null
+        return Location("saved").apply {
+            latitude = Double.fromBits(lastPrefs.getLong("lat", 0L))
+            longitude = Double.fromBits(lastPrefs.getLong("lon", 0L))
+            accuracy = lastPrefs.getFloat("acc", 0f)
+            this.time = time
+        }
+    }
+
     private var ecoApplied = false
 
     /**
@@ -1265,6 +1308,14 @@ class TrackingService : Service(), LocationListener {
         lastQueuedElapsed = SystemClock.elapsedRealtime()
         if (sosNow == null) lastQueuedFixTime = location.time
         if (alarm == null && sosNow == null && !still) lastQueuedLocation = location
+        if (sosNow == null && location.time > lastPrefs.getLong("time", 0L)) {
+            lastPrefs.edit()
+                .putLong("lat", location.latitude.toRawBits())
+                .putLong("lon", location.longitude.toRawBits())
+                .putFloat("acc", location.accuracy)
+                .putLong("time", location.time)
+                .apply()
+        }
 
         val (battery, charging) = readBattery()
         // Niveau du moment AVANT de décider de l'économie (avant : celui de la mesure précédente).

@@ -277,7 +277,10 @@ Un serveur **Traccar** collecte, stocke et déclenche les alertes.
   parents qui partagent leur position.
 - **Localisation éteinte** : bandeau rouge sur l'accueil (enfant, et parent qui
   partage sa position) avec un bouton « Activer la localisation » qui ouvre le
-  réglage Android.
+  réglage Android. Pendant ce temps, le téléphone envoie quand même un signe
+  de vie toutes les 15 min (batterie, pas, dernière position connue avec son
+  heure réelle) : côté parent, le membre reste en ligne, avec le bandeau
+  « Localisation du téléphone éteinte ».
 - **Check-up du téléphone** (réglages, en tête) : tout ce qu'il faut pour un
   suivi fiable, au vert ou à corriger d'un bouton — localisation du téléphone
   allumée, liaison, suivi actif,

@@ -564,7 +564,7 @@ private fun EntryCard(
                     )
                     // État sur une seule ligne : point + « En ligne » coloré, puis l'ancienneté.
                     val online = entry.isMe || entry.member?.online == true
-                    val fixTime = if (entry.isMe) me?.time ?: position?.fixTime else position?.fixTime
+                    val fixTime = if (entry.isMe) me?.time ?: position?.measuredAt else position?.measuredAt
                     val stateColor = when {
                         !online -> Idle
                         fixTime == null -> Ok

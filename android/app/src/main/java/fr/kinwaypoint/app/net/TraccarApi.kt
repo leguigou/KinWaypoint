@@ -130,7 +130,16 @@ data class MemberPosition(
     val appCode: Int? = null,
     /** Réglages manquants du téléphone (bg, bat, notif, loc) ; vide = tout va bien. */
     val health: List<String> = emptyList(),
-)
+    /**
+     * Âge réel de la position (s) quand elle est renvoyée plus tard : SOS, ou signe de vie
+     * d'un téléphone dont la localisation est éteinte (horodaté maintenant pour la
+     * batterie et les pas, mais la position date d'avant).
+     */
+    val fixAgeSeconds: Long? = null,
+) {
+    /** Heure de la mesure de la position (à afficher pour « Position il y a… »). */
+    val measuredAt: Long get() = fixTime - (fixAgeSeconds ?: 0L) * 1000L
+}
 
 /** Un lieu de la famille (zone circulaire Traccar) : maison, école… */
 data class Place(
@@ -386,6 +395,7 @@ class TraccarApi(baseUrl: String) {
                 appVersion = attrs?.optString("appv")?.takeIf { it.isNotBlank() },
                 appCode = attrs?.takeIf { it.has("appc") }?.optDouble("appc")?.toInt(),
                 health = attrs?.optString("health")?.takeIf { it.isNotBlank() && it != "ok" }?.split("+")?.filter { it.isNotBlank() }.orEmpty(),
+                fixAgeSeconds = attrs?.takeIf { it.has("fixAge") }?.optDouble("fixAge")?.toLong()?.takeIf { it > 0 },
             )
     }
 
